@@ -111,7 +111,7 @@ BOOL CALLBACK find_spotify_window_cb(HWND hwnd, LPARAM lParam) {
 }
 
 constexpr const char* kPluginName = "MuseSound3DBox";
-constexpr const char* kVersion = "0.3.9";
+constexpr const char* kVersion = "0.3.10";
 constexpr const char* kAuthor = "Muse/Juan (GPL-3.0, see README-BUILD.md)";
 
 // Single active source (Spotify XOR MP3). Stored as int for std::atomic.
@@ -521,16 +521,19 @@ struct Plugin {
         return sent == 2;
     }
 
-    // --- v0.3.9: bind F4→F6 DENTRO do mod (sem AutoHotkey) ----------------
+    // --- v0.3.10: bind F4→F6 DENTRO do mod (sem AutoHotkey) ----------------
     // O F6 do VISE libera o cursor no jogo quando o menu está aberto: o
-    // .luau v5.8 avisa por ms3d:menu {"open":1} ao abrir e {"open":0} ao
-    // fechar (detector de transição, só na mudança). Nos dois casos o
-    // plugin manda o F6 — ao abrir, o cursor fica livre; ao fechar, o
-    // cursor volta para o jogo (se o F6 for toggle; se for só soltar, o
-    // envio é inofensivo). Mesmo mecanismo do AutoHotkey (SendInput),
-    // só que de dentro do plugin — nenhuma tecla nova é inventada: VK_F6
-    // (0x75) é a tecla que o Juan já aperta no jogo. NÃO é trava de
-    // input: nada aqui bloqueia tecla do jogo (tópico 2 fora de escopo).
+    // .luau v5.9 avisa por ms3d:menu {"open":1} ao abrir e {"open":0} ao
+    // fechar (detector de transição, só na mudança) — o emit passa uma
+    // TABELA (v0.3.10; a v5.8 emitia string JSON e o host entregava o
+    // literal escapado, que o decide_menu_f6 rejeitava sempre — log
+    // v0.3.9, ~30x "sem campo open valido"). Nos dois casos o plugin
+    // manda o F6 — ao abrir, o cursor fica livre; ao fechar, o cursor
+    // volta para o jogo (se o F6 for toggle; se for só soltar, o envio é
+    // inofensivo). Mesmo mecanismo do AutoHotkey (SendInput), só que de
+    // dentro do plugin — nenhuma tecla nova é inventada: VK_F6 (0x75) é
+    // a tecla que o Juan já aperta no jogo. NÃO é trava de input: nada
+    // aqui bloqueia tecla do jogo (tópico 2 fora de escopo).
     // O F6 não é tecla estendida (sem KEYEVENTF_EXTENDEDKEY, diferente
     // da tecla de mídia acima) e não entra no debounce de tecla de mídia
     // (last_key_ms_ é só do Spotify).
@@ -548,10 +551,12 @@ struct Plugin {
         log_line(buf);
     }
 
-    // --- VISE event: ms3d:menu (v0.3.9) ------------------------------------
-    // Payload do .luau v5.8: {"open":1} menu abriu, {"open":0} menu
-    // fechou. A decisão (1/0/-1) é pura em menu_f6.h, coberta pelo smoke
-    // test — aqui só executa: 1 ou 0 manda o F6; -1 só registra no log.
+    // --- VISE event: ms3d:menu (v0.3.10) ------------------------------------
+    // Payload do .luau v5.9: {"open":1} menu abriu, {"open":0} menu
+    // fechou (emit em TABELA — a v5.8 emitia string e o host entregava o
+    // literal escapado). A decisão (1/0/-1) é pura em menu_f6.h, coberta
+    // pelo smoke test — aqui só executa: 1 ou 0 manda o F6; -1 só
+    // registra no log, com o payload (v0.3.10).
     void on_ms3d_menu(std::string_view payload) {
         const int open = ms3d::decide_menu_f6(payload);
         if (open == 1) {
@@ -559,12 +564,26 @@ struct Plugin {
         } else if (open == 0) {
             send_f6("menu fechou");
         } else {
-            log_line("spotifybox: ms3d:menu sem campo open valido (esperado 0/1)");
+            // v0.3.10: registra o payload cru (truncado) junto com a
+            // rejeição — na v0.3.9 o log só dizia "sem campo open valido"
+            // e o desencontro de formato (emit em string) só foi
+            // descoberto lendo o .luau. Com o payload na linha, o
+            // diagnóstico é imediato. Truncado em 80 caracteres para o
+            // log não explodir se o host mandar algo grande.
+            char raw[81];
+            const size_t n = payload.size() < 80 ? payload.size() : 80;
+            std::memcpy(raw, payload.data(), n);
+            raw[n] = '\0';
+            char buf[192];
+            std::snprintf(buf, sizeof buf,
+                          "spotifybox: ms3d:menu sem campo open valido (esperado 0/1) payload=[%s]",
+                          raw);
+            log_line(buf);
         }
     }
 
     // --- VISE event: ms3d:spotify_cmd — media keys (v0.2, renamed v0.3.0) ----
-    // Payload from the .luau v5.8 (menu Músicas, fonte Spotify):
+    // Payload from the .luau v5.9 (menu Músicas, fonte Spotify):
     // {"cmd":"play"|"pause"|"next"|"prev"}. "play"/"pause" são ABSOLUTOS
     // com noção de estado (v0.3.1): a tecla VK_MEDIA_PLAY_PAUSE é um
     // TOGGLE cego — mandar às cegas é o que fazia o "tocar no carro não
@@ -1010,7 +1029,7 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info) {
         api.unregister_tick(g_plugin.tick_handle);
         return st;
     }
-    // v0.3.9: bind F4→F6 dentro do mod — o .luau v5.8 avisa quando o menu
+    // v0.3.10: bind F4→F6 dentro do mod — o .luau v5.9 avisa quando o menu
     // abre/fecha e o plugin manda o F6 (cursor livre sem AutoHotkey).
     if (const auto st = api.subscribe_event("ms3d:menu", on_menu_event, nullptr,
                                             &g_plugin.menu_handle);
@@ -1033,8 +1052,8 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info) {
     g_plugin.audio_running.store(true);
     diag_write(g_plugin.dll_dir, "diag: audio thread started");
     g_plugin.log_line(
-        "MuseSound3DBox v0.3.9 inicializado (Spotify + MP3 na caixa; "
-        "use o .luau v5.8 — eventos ms3d:* — e desative o vi_radio.asi no teste)");
+        "MuseSound3DBox v0.3.10 inicializado (Spotify + MP3 na caixa; "
+        "use o .luau v5.9 — eventos ms3d:* — e desative o vi_radio.asi no teste)");
     diag_write(g_plugin.dll_dir, "diag: init OK");
     return VISE_OK;
     } catch (...) {

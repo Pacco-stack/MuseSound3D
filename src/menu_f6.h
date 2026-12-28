@@ -1,12 +1,18 @@
-// menu_f6.h — v0.3.9: decisão pura do bind F4→F6 (ms3d:menu).
+// menu_f6.h — v0.3.10: decisão pura do bind F4→F6 (ms3d:menu).
 //
-// O .luau v5.8 emite {"open":1} quando o menu abre e {"open":0} quando
-// fecha, SÓ na transição. O plugin manda o F6 via SendInput nos dois
-// casos (ao abrir, o F6 do VISE libera o cursor no jogo; ao fechar, o
-// cursor volta — se o F6 for toggle; se for só soltar, o envio é
-// inofensivo). Mesmo mecanismo do AutoHotkey, de dentro do plugin.
+// O .luau v5.9 emite {"open":1} quando o menu abre e {"open":0} quando
+// fecha, SÓ na transição — em TABELA (v0.3.10). A v5.8 emitia uma STRING
+// ('{"open":1}') e o host entregava o literal JSON escapado
+// ("{\"open\":1}"), que esta função rejeita (o needle "open" nunca casa)
+// — foi por isso que o teste em jogo da v0.3.9 nunca soltou o cursor.
+// A forma em string continua sendo rejeitada de propósito (o fix é o
+// emit em tabela); a forma em tabela é a única válida. O plugin manda o
+// F6 via SendInput nos dois casos (ao abrir, o F6 do VISE libera o
+// cursor no jogo; ao fechar, o cursor volta — se o F6 for toggle; se for
+// só soltar, o envio é inofensivo). Mesmo mecanismo do AutoHotkey, de
+// dentro do plugin.
 //
-// Função pura e testável (smoke/test_039.cpp): não depende do host nem
+// Função pura e testável (smoke/test_0310.cpp): não depende do host nem
 // de nenhum estado do plugin — só do payload.
 #pragma once
 

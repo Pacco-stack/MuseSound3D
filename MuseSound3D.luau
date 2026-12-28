@@ -1,8 +1,8 @@
--- MuseSound3D.luau — v5.8 (Fase 3.9: o bind F4→F6 vive DENTRO do mod —
--- sem AutoHotkey: ao abrir o menu o .luau avisa o plugin (ms3d:menu) e
--- o plugin 0.3.9 manda o F6 via SendInput — o F6 do VISE libera o
--- cursor no jogo; ao fechar, manda o F6 de novo e o cursor volta.
--- Trava de input INTACTA, igual à v5.3)
+-- MuseSound3D.luau — v5.9 (Fase 3.10: conserto do bind F4→F6 — o emit
+-- de ms3d:menu agora passa TABELA, não string JSON: a v5.8 emitia
+-- '{"open":1}' em string e o host entregava o literal escapado, que o
+-- plugin rejeitava sempre; o plugin 0.3.10 manda o F6 via SendInput ao
+-- abrir/fechar o menu. Trava de input INTACTA, igual à v5.3)
 --
 -- MOD NOVO, SOMENTE SOM (sem suspensão a ar — ArLivre fora do escopo, por
 -- decisão do Juan, 2026-12-27). Baseado no GraveLivre.luau do Livre Auto
@@ -49,7 +49,24 @@
 -- (setas/Enter/Backspace interferindo no jogo) está FORA de escopo por
 -- decisão do Juan (2026-12-28) — a trava não muda nesta versão.
 --
--- FASE 3.9 (esta versão): o bind F4→F6 vive DENTRO do mod — sem
+-- FASE 3.10 (esta versão): conserto do bind F4→F6 — o teste em jogo da
+-- v0.3.9 NÃO soltou o cursor (log vise-4aceaa6e.log + vídeo do Juan):
+-- o menu abria/fechava e o .luau emitia ms3d:menu, mas o plugin
+-- rejeitava TODOS ("sem campo open valido", ~30x) e o F6 nunca era
+-- enviado. CAUSA RAIZ: o emit da v5.8 passava uma STRING ('{"open":1}'),
+-- e o host entrega ao plugin a serialização JSON do valor emitido —
+-- string vira o literal escapado ("{\"open\":1}"), o needle "open"
+-- nunca casa e decide_menu_f6 retorna -1 sempre. TODOS os outros
+-- eventos do código passam TABELA ({action="stop"} etc.) e chegam
+-- parseáveis. FIX: o emit agora passa TABELA
+-- ({ open = S.menu_open and 1 or 0 }), que o host serializa como
+-- {"open":1}/{"open":0}. LIÇÃO: no VISE, evento .luau→plugin SEMPRE em
+-- tabela, nunca em string JSON. O plugin 0.3.10 também loga o payload
+-- cru (truncado, ~80 caracteres) quando rejeitar um ms3d:menu, para um
+-- futuro desencontro de formato ser diagnosticável numa só linha.
+-- Rodapé do menu atualizado para v5.9 (ainda dizia "v5.3 — Fase 3.3").
+--
+-- FASE 3.9: o bind F4→F6 vive DENTRO do mod — sem
 -- AutoHotkey (pedido do Juan, 2026-12-28). O F6 do VISE libera o cursor
 -- sozinho no jogo: aperta F4 (menu abre), o F6 fica ativo, apertando F6
 -- o jogo solta o cursor — nada de cursor criado, sem ClipCursor, sem
@@ -323,7 +340,7 @@ local S = {
     confirmLeft = 0,        -- janela de confirmação de exclusão (s)
     detectTimer = 0,        -- (v5.3: sem uso — a detecção automática saiu)
     ver = "?",              -- versão do VISE (preenchida na carga)
-    last_action = "MuseSound3D v5.3 — Fase 3.3. Escolha uma seção.",
+    last_action = "MuseSound3D v5.9 — Fase 3.10. Escolha uma seção.",
     ui_available = false,
     hud_seen = false,
     hud_window_failed = false,  -- janela no on_hud deu erro (testar no PC)
@@ -3578,7 +3595,7 @@ end
 vise.on_tick(function(dt)
     if not S.tick_logged then
         S.tick_logged = true
-        log_now("tick rodando (MuseSound3D v5.8 — Fase 3.9)")
+        log_now("tick rodando (MuseSound3D v5.9 — Fase 3.10)")
         if S.hud_seen then
             log_now("on_hud rodando (overlay vivo)")
         end
@@ -3679,18 +3696,24 @@ vise.on_tick(function(dt)
         end
     end
 
-    -- v5.8: avisa o plugin quando o menu abre/fecha (bind F4→F6 no lado
+    -- v5.9: avisa o plugin quando o menu abre/fecha (bind F4→F6 no lado
     -- do plugin, ms3d:menu) — detector de transição, um só lugar: cobre
-    -- o toggle do F4 e o go_back() (Backspace/Insert/B). O plugin 0.3.9
+    -- o toggle do F4 e o go_back() (Backspace/Insert/B). O plugin 0.3.10
     -- manda o F6 via SendInput quando o menu abre (o F6 do VISE libera
     -- o cursor no jogo) e de novo quando fecha (o cursor volta). Sem
     -- AutoHotkey: o bind vive dentro do mod. O emit acontece no tick
     -- seguinte à transição (um frame de atraso no máximo).
+    -- IMPORTANTE (lição da v5.8): o emit passa uma TABELA, nunca uma
+    -- string JSON. A v5.8 emitia '{"open":1}' em string e o host entrega
+    -- ao plugin a serialização JSON do valor: string vira o literal
+    -- escapado "{\"open\":1}", o needle "open" nunca casa e o plugin
+    -- rejeitava TODOS os eventos (log v0.3.9: ~30x "sem campo open
+    -- valido"). Tabela vira {"open":1}, que o decide_menu_f6 lê.
     if S.menu_open_sent == nil then S.menu_open_sent = false end
     if S.menu_open ~= S.menu_open_sent then
         S.menu_open_sent = S.menu_open
         if vise.events and vise.events.emit then
-            pcall(vise.events.emit, "ms3d:menu", S.menu_open and '{"open":1}' or '{"open":0}')
+            pcall(vise.events.emit, "ms3d:menu", { open = S.menu_open and 1 or 0 })
         end
     end
 
@@ -3733,4 +3756,4 @@ vise.on_unload(function(reason)
     log_now("descarregado (" .. tostring(reason) .. ")")
 end)
 
-log_now("MuseSound3D v5.8 carregado — Fase 3.9 (F4 abre o menu e o plugin manda o F6, cursor livre sem AutoHotkey; trava igual à v5.3) — aperte F4 no jogo")
+log_now("MuseSound3D v5.9 carregado — Fase 3.10 (emit ms3d:menu em tabela; trava igual à v5.3) — aperte F4 no jogo")
