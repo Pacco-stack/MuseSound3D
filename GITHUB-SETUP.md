@@ -54,14 +54,14 @@
 2. Clique para baixar o `.zip` e extraia. Dentro tem:
    - `MuseSound3DBox.asi`
    - `MuseSound3DBox.ini`
-   - `MuseSound3D.luau` (v5.3)
+   - `MuseSound3D.luau` (v5.6)
    - `README-BUILD.md`, `BUILD-STATUS.md`
 
 ## 5. Instalar para testar (jogo fechado)
 
 Detalhes em `README-BUILD.md` §5 e `BUILD-STATUS.md` (seção v0.3.1). Resumo:
 
-1. Copie o `.asi` + `.ini` para `plugins\` e o `MuseSound3D.luau` v5.3
+1. Copie o `.asi` + `.ini` para `plugins\` e o `MuseSound3D.luau` v5.6
    para `scripts\` (substituindo o v4, se estiver lá).
 2. **Remova o `GraveLivreMusic.asi` de `plugins\`** — o motor MP3
    agora é interno; se ele ficar, os dois tocam por cima um do outro.

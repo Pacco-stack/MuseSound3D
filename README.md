@@ -1,6 +1,6 @@
 # MuseSound3D — som espacial na caixa de som
 
-> **Status: código-fonte v0.3.3, NÃO testado em jogo.** O GitHub Actions
+> **Status: código-fonte v0.3.7, NÃO testado em jogo.** O GitHub Actions
 > aqui só compila o `.asi` e roda o teste offline do SDK da VISE.
 > Antes de usar no jogo, leia `BUILD-STATUS.md` e `README-BUILD.md`.
 
@@ -22,7 +22,7 @@ resistente a updates do jogo.
 - Fonte **Pasta/MP3**: o motor próprio substitui o `GraveLivreMusic.asi`
   — pastas dentro de `MuseSound3D-Musicas/` são os álbuns, com troca de
   álbum, rescan ("Atualizar lista") e avanço gapless entre faixas.
-- O `.luau` v5.3 fala o protocolo `ms3d:*` (`ms3d:car` só espacial,
+- O `.luau` v5.6 fala o protocolo `ms3d:*` (`ms3d:car` só espacial,
   `ms3d:cmd` ações nomeadas, `ms3d:beat`, `ms3d:status`) — o protocolo
   antigo `glmusic:*` não existe mais.
 - O plugin emite `ms3d:beat` para a caixa pulsar junto com o grave.
@@ -51,12 +51,12 @@ Run workflow**), o GitHub Actions:
    `vise_plugin_shutdown`).
 4. Roda o teste offline `vise-sdk-host.exe` (sem jogo).
 5. Publica o artefato **MuseSound3DBox-v0.3.1-windows-x64**
-   (`.asi` + `.ini` + `.luau` v5.3).
+   (`.asi` + `.ini` + `.luau` v5.6).
 
 ## Teste no jogo (resumo — detalhes em `README-BUILD.md` §5 e `PLAN.md` §4)
 
 Jogo **fechado**: copiar o `.asi` + `.ini` para `plugins\` e o
-`MuseSound3D.luau` v5.3 para `scripts\`. **Remover o `GraveLivreMusic.asi`
+`MuseSound3D.luau` v5.6 para `scripts\`. **Remover o `GraveLivreMusic.asi`
 de `plugins\`** (o motor MP3 agora é interno — os dois juntos tocam por
 cima um do outro). Colocar MP3s em `MuseSound3D-Musicas\` (pastas =
 álbuns) ao lado da pasta do jogo. Spotify desktop tocando,
@@ -89,7 +89,7 @@ créditos:
 - minimp3 (lieff, CC0 / domínio público) — decoder MP3 por streaming
   (`src/mp3/minimp3.h`, vendored, sem modificações).
 - GraveLivre / Livre Auto (JuninOverdrive) — **não modificado**; o
-  `.luau` v5.3 não usa mais o `GraveLivreMusic.asi` (motor MP3 próprio) e
+  `.luau` v5.6 não usa mais o `GraveLivreMusic.asi` (motor MP3 próprio) e
   o plugin não fala mais o protocolo `glmusic:*`. A única dependência
   restante do mod antigo é o `GraveLivreRadio.asi` + `.dat`, usado só
   pelo `.luau` para o pulso do grave no modo Rádio.

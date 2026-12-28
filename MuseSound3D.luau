@@ -1,6 +1,7 @@
--- MuseSound3D.luau — v5.3 (Fase 3.3: LED acompanha a caixa de verdade,
--- abafamento da tampa dentro e fora, passo de movimento, fontes
--- Pendrive/Spotify, trava de input completa)
+-- MuseSound3D.luau — v5.6 (Fase 3.7: Tocar/Pausar funciona no primeiro
+-- aperto e reflete o estado real do Spotify — conserto do tópico 1
+-- portado da v0.3.4 + correção do JSON do status da v0.3.5; trava de
+-- input INTACTA, igual à v5.3, por decisão do Juan)
 --
 -- MOD NOVO, SOMENTE SOM (sem suspensão a ar — ArLivre fora do escopo, por
 -- decisão do Juan, 2026-12-27). Baseado no GraveLivre.luau do Livre Auto
@@ -26,7 +27,28 @@
 --     canto superior esquerdo, tema escuro+ciano.
 -- O que ficou de fora e por quê está em PHASE3-STATUS.md.
 --
--- FASE 3.3 (esta versão): correções do teste em jogo da v5.2 — o LED
+-- FASE 3.7 (esta versão): correções do teste em jogo da v5.3, TÓPICO 1
+-- (dificuldade de iniciar a música) — portado da v0.3.4/v0.3.5 para a
+-- base 0.3.3, por decisão do Juan (2026-12-28): Tocar/Pausar agora é UM
+-- botão só cujo rótulo reflete o estado REAL (o plugin manda "sounding"
+-- em ms3d:status: a caixa soa de verdade = áudio fluindo E sem pause do
+-- menu); no plugin, o flag da caixa virou AUTORITÁRIO (vira antes de
+-- qualquer gate/debounce) e a tecla só vai quando o estado real difere
+-- do desejado, com o discriminador de frescor (0,25 s) no caso ambíguo
+-- do "play" após "pause" — é o que resolve o deadlock do log v0.3.3
+-- (10x "Tocar" recusado com "audio ha 0.0 s"). O payload de ms3d:status
+-- é montado em status_payload.h (forma válida, com sounding/audio) — a
+-- v0.3.4 montava com escape duplo e o host descartava todos os status,
+-- por isso o botão Pausar sumiu no teste dela.
+-- NÃO veio da v0.3.4/v0.3.5: a trava de input fica EXATAMENTE como na
+-- v5.3 (121 controles, grupos {0,2}, só DISABLE_CONTROL_ACTION — sem
+-- grupo 1, sem SET_INPUT_EXCLUSIVE, sem diagnóstico); a tecla de mídia
+-- continua global (sem WM_APPCOMMAND — o conserto do YouTube é da
+-- v0.3.5 e ficou de fora); sem ms3d:notice; sem SMTC. O TÓPICO 2
+-- (setas/Enter/Backspace interferindo no jogo) está FORA de escopo por
+-- decisão do Juan (2026-12-28) — a trava não muda nesta versão.
+--
+-- FASE 3.3: correções do teste em jogo da v5.2 — o LED
 -- acompanha a caixa de verdade (a v5.2 compensava com a velocidade da
 -- caixa, mas uma entidade ANEXADA não tem velocidade própria — a fonte
 -- certa é o veículo); o abafamento da tampa agora vale DENTRO do carro
@@ -269,6 +291,7 @@ local S = {
     manual_src = false,     -- o usuário escolheu a fonte no menu (desliga a detecção até reativar)
     pending_page = nil,     -- página pedida por uma ação do tick (ex.: "Montagem")
     track_text = nil,       -- último texto do player (p/ "Faixa atual")
+    box_sounding = nil,     -- a caixa soa de verdade? (plugin, ms3d:status "sounding"; nil = sem leitura ainda)
     pending_actions = {},   -- fila de ações do menu (o tick executa)
     confirmLeft = 0,        -- janela de confirmação de exclusão (s)
     detectTimer = 0,        -- (v5.3: sem uso — a detecção automática saiu)
@@ -1434,7 +1457,10 @@ local musicLast={}
 local musicModes={"Auto","Aberto","Abafado"}
 vise.events.on("ms3d:status",function(data)
  local text=type(data)=="table" and data.text or tostring(data):match('"text"%s*:%s*"([^"]+)"')
- if text then S.track_text = text; say("MS3D | "..text) end
+ -- v5.6: "sounding" do plugin (estado real) — ver comentário acima.
+ local snd=type(data)=="table" and data.sounding or tonumber((tostring(data):match('"sounding"%s*:%s*(%d+)') or ""))
+ if snd ~= nil then S.box_sounding = (snd == 1) end
+ if text and text ~= S.track_text then S.track_text = text; say("MS3D | "..text) end
 end)
 local function currentRide()
  local ped=call("PLAYER::PLAYER_PED_ID","->h")
@@ -2550,6 +2576,10 @@ function ACT.run_action(e)
             ACT.media_cmd("play")
         elseif id == "pause" then
             ACT.media_cmd("pause")
+        elseif id == "play_pause" then
+            -- v5.6: o rótulo já reflete o estado real — o comando é o
+            -- oposto do estado atual (soando -> pausar, parado -> tocar).
+            ACT.media_cmd(S.box_sounding and "pause" or "play")
         elseif id == "prev" then
             ACT.media_cmd("prev")
         elseif id == "next" then
@@ -2962,8 +2992,12 @@ local function rows_for_page(page)
         return {
             back_row(),
             { id = "page:fonte", label = "Fonte dos graves", kind = "submenu", target = "fonte" },
-            { id = "play", label = "Tocar", kind = "action" },
-            { id = "pause", label = "Pausar", kind = "action" },
+            -- v5.6: Tocar/Pausar virou UM botão só, com o rótulo refletindo
+            -- o estado REAL (S.box_sounding, vindo do plugin em
+            -- ms3d:status): soando = "Pausar", parado = "Tocar". Dois
+            -- botões fixos convidavam a martelar o Tocar quando o toggle
+            -- cego dessincronizava (log v0.3.3: 10x Tocar recusado).
+            { id = "play_pause", label = (S.box_sounding and "Pausar" or "Tocar"), kind = "action" },
             { id = "prev", label = "Faixa anterior", kind = "action" },
             { id = "next", label = "Próxima faixa", kind = "action" },
             { id = "album_prev", label = "Álbum anterior", kind = "action" },
@@ -3109,7 +3143,7 @@ local function do_action(id, row)
         led_speed = {}, gain_cycle = {},
         src_pasta = {}, src_spotify = {}, src_status = {},
         track_now = {}, refresh_list = {},
-        play = {}, pause = {}, prev = {}, next = {}, album_prev = {}, album_next = {}, stop = {},
+        play = {}, pause = {}, play_pause = {}, prev = {}, next = {}, album_prev = {}, album_next = {}, stop = {},
         link = {}, sensor_set = { kind = row.skind }, abafamento = {}, sensor_status = {},
         door = { door = row.door, mode = row.mode },
         doors_release = {}, cargo = {},
@@ -3400,9 +3434,12 @@ local function draw_menu_window()
 
         vise.ui.separator()
         -- Status (só leitura do estado local).
+        -- v5.6: estado REAL (box_sounding); S.playing só como fallback.
+        local sounding = S.box_sounding
+        if sounding == nil then sounding = S.playing end
         vise.ui.text("Fonte: " .. FONTE_NOME[S.fonte]
             .. "  |  Volume: " .. tostring(S.volume) .. "%"
-            .. "  |  " .. (S.playing and "Tocando" or "Pausado"))
+            .. "  |  " .. (sounding and "Tocando" or "Pausado"))
         local sb = ACT.selected_box()
         vise.ui.text("Caixas: " .. #boxes .. "/12"
             .. (sb and ("  |  #" .. selected .. " " .. labels[sb.id] .. " / " .. profiles[sb.voice + 1]) or ""))
@@ -3647,4 +3684,4 @@ vise.on_unload(function(reason)
     log_now("descarregado (" .. tostring(reason) .. ")")
 end)
 
-log_now("MuseSound3D v5.3 carregado — Fase 3.3 (LED, tampa dentro/fora, passo de movimento, Pendrive/Spotify, trava completa) — aperte F4 no jogo")
+log_now("MuseSound3D v5.6 carregado — Fase 3.7 (Tocar/Pausar no primeiro aperto e com o estado real; trava igual à v5.3) — aperte F4 no jogo")

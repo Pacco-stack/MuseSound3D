@@ -8,13 +8,60 @@
 **a v0.3.0 mudou o protocolo para `ms3d:*`** (ver seção v0.3.0 abaixo)
 — `.asi` v0.3.0 só funciona com o `.luau` v5, e vice-versa.
 
-**Status: v0.3.3 source complete, NOT built, NOT tested in-game. Do not
+**Status: v0.3.7 source complete, NOT built, NOT tested in-game. Do not
 install this on Juan's PC yet — the Windows build + offline test
-(README-BUILD.md §2–3) must pass first. A v0.3.3 supersede a v0.3.2:
-subir o zip v0.3.3, não o v0.3.2.**
+(README-BUILD.md §2–3) must pass first. A v0.3.7 supersede a v0.3.3
+(tópico 1 corrigido sobre a base 0.3.3 — NÃO é continuação da
+0.3.4–0.3.6): subir o zip v0.3.7, não o v0.3.3.**
 **v0.1.1 was built via GitHub Actions and tested in-game by Juan
 (2026-12-27): Spotify plays from the box in the truck bed, no stutter,
 good quality ("ficou otimo"). The v0.2–v0.2.3 changes below are untested.**
+
+## v0.3.7 (2026-12-28) — Fase 3.7: Tocar/Pausar no primeiro aperto, estado real (tópico 1, base 0.3.3)
+
+**Motivo:** Juan voltou para a 0.3.3 ("vamos continuar daqui com o 0.3.3")
+e pediu para corrigir só o tópico 1 (dificuldade de iniciar a música) e
+ESQUECER o tópico 2 (trava de input). Plugin **0.3.7** + `.luau` **v5.6**
+(3.687 linhas). Protocolo `ms3d:*` inalterado. Log:
+`MuseSound3DBox v0.3.7 start`. Artefato:
+`MuseSound3DBox-v0.3.7-windows-x64`. Verificado nesta VM: `.luau`
+`luau-compile 0.751 --only-parse` OK, validador VISE com os mesmos 3
+erros pré-existentes de model-hash e 0 warnings, C++ 10/10, smoke test
+MP3/DSP **92/92** (72 baseline + 14 da tabela do gate + 6 do JSON do
+status) + validador JSON com `json.loads` de verdade e controle negativo
+(o payload da v0.3.4 é rejeitado).
+
+- **Portado da v0.3.4 (o conserto):** flag `spotify_paused_` AUTORITÁRIO
+  (vira antes de qualquer gate/debounce); tecla só quando o estado real
+  difere do desejado (`src/spotify_cmd.h`, novo, `decide_spotify_key`,
+  discriminador de frescor 0,25 s); `ms3d:status` com `sounding`/`audio`
+  (tick, quando muda); menu com UM botão Tocar/Pausar de rótulo dinâmico
+  (`S.box_sounding`, estado real).
+- **Portado da v0.3.5 (a correção do JSON, obrigatória junto):** o
+  payload de `ms3d:status` é montado em `src/status_payload.h` (novo) —
+  a v0.3.4 usava escape duplo (JSON inválido, host descartava tudo, o
+  botão Pausar sumiu).
+- **NÃO portado:** trava com grupo 1 + `SET_INPUT_EXCLUSIVE` e o
+  diagnóstico (v0.3.4); `WM_APPCOMMAND` + `ms3d:notice` +
+  `decide_play_retry` (v0.3.5 — a tecla continua global; o retry do tick
+  é o da v0.3.3, até 3x); ViceHook/`ms3d:menu` (0.3.6); painel (v6.x);
+  SMTC. **A trava fica EXATAMENTE como na v5.3** (121 controles, grupos
+  {0,2}, só `DISABLE_CONTROL_ACTION`) — tópico 2 fora de escopo por
+  decisão do Juan (2026-12-28).
+- **Preservado da 0.3.3:** carência de 5 s + retry, guarda
+  `spotify_running()` (abre o app se não estiver rodando), debounce de
+  1 s (só a tecla), cancelamento da espera no pause/stop/troca de fonte.
+
+### How to test v0.3.7 (on Juan's PC, after a green Actions build)
+
+Install `.asi` + `.ini` in `plugins/`, `.luau` v5.6 in `scripts/`
+(replace BOTH). Log must start `MuseSound3DBox v0.3.7 start` and show
+`MuseSound3D v5.6 carregado`. Testar: (1) Spotify tocando → Pausar: o
+botão vira "Tocar", a caixa emudece; (2) Tocar: retoma NO PRIMEIRO
+aperto, o botão vira "Pausar"; (3) martelar o Tocar não produz recusas
+("media key play nao enviada"); (4) sem regressão (LED, tampa, passo em
+cm, volume, faixas, pulso do grave). O vazamento das setas/Enter/
+Backspace continua igual (tópico 2 fora de escopo — não é regressão).
 
 ## v0.3.3 (2026-12-28) — Fase 3.3
 
