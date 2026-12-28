@@ -1,7 +1,8 @@
--- MuseSound3D.luau — v5.6 (Fase 3.7: Tocar/Pausar funciona no primeiro
--- aperto e reflete o estado real do Spotify — conserto do tópico 1
--- portado da v0.3.4 + correção do JSON do status da v0.3.5; trava de
--- input INTACTA, igual à v5.3, por decisão do Juan)
+-- MuseSound3D.luau — v5.8 (Fase 3.9: o bind F4→F6 vive DENTRO do mod —
+-- sem AutoHotkey: ao abrir o menu o .luau avisa o plugin (ms3d:menu) e
+-- o plugin 0.3.9 manda o F6 via SendInput — o F6 do VISE libera o
+-- cursor no jogo; ao fechar, manda o F6 de novo e o cursor volta.
+-- Trava de input INTACTA, igual à v5.3)
 --
 -- MOD NOVO, SOMENTE SOM (sem suspensão a ar — ArLivre fora do escopo, por
 -- decisão do Juan, 2026-12-27). Baseado no GraveLivre.luau do Livre Auto
@@ -47,6 +48,32 @@
 -- v0.3.5 e ficou de fora); sem ms3d:notice; sem SMTC. O TÓPICO 2
 -- (setas/Enter/Backspace interferindo no jogo) está FORA de escopo por
 -- decisão do Juan (2026-12-28) — a trava não muda nesta versão.
+--
+-- FASE 3.9 (esta versão): o bind F4→F6 vive DENTRO do mod — sem
+-- AutoHotkey (pedido do Juan, 2026-12-28). O F6 do VISE libera o cursor
+-- sozinho no jogo: aperta F4 (menu abre), o F6 fica ativo, apertando F6
+-- o jogo solta o cursor — nada de cursor criado, sem ClipCursor, sem
+-- quadrado, sem ShowCursor. O .luau emite ms3d:menu {"open":1/0} SÓ na
+-- transição (detector no tick, cobre o toggle do F4 e o go_back() de
+-- Backspace/Insert/B); o plugin 0.3.9 assina e manda o F6 via SendInput
+-- (mesmo mecanismo do AutoHotkey, de dentro do plugin). O script AHK
+-- fica guardado como fallback se o teste no jogo falhar. A trava de
+-- input continua EXATAMENTE como na v5.3 (tópico 2 fora de escopo, por
+-- decisão do Juan).
+--
+-- FASE 3.8: correções do teste em jogo da v5.6 — o YouTube
+-- aberto JUNTO com o Spotify roubava a tecla de mídia: no log v0.3.7 o
+-- Tocar mandou a tecla global 4x (retries 1/3, 2/3, 3/3) e o áudio nunca
+-- veio (audio=nao em todas as linhas de status). Portado da v0.3.5 para
+-- a base 0.3.7: a tecla agora vai DIRETO na janela do Spotify via
+-- WM_APPCOMMAND (EnumWindows pelo PID raiz, classe SpotifyMainWindow
+-- preferida; play/pause→14, next→11, prev→12); sem janela do Spotify,
+-- volta à tecla global (com aviso no log). O retry do tick agora
+-- distingue cold-start (Spotify iniciando — pode reenviar até 3x) do
+-- caso quente (Spotify já rodava — sem áudio após 5 s, NÃO reenvia: cada
+-- retry alternava o YouTube; desiste e AVISA via ms3d:notice, que o menu
+-- mostra com say()). A trava de input continua EXATAMENTE como na v5.3
+-- (tópico 2 fora de escopo, por decisão do Juan).
 --
 -- FASE 3.3: correções do teste em jogo da v5.2 — o LED
 -- acompanha a caixa de verdade (a v5.2 compensava com a velocidade da
@@ -1461,6 +1488,13 @@ vise.events.on("ms3d:status",function(data)
  local snd=type(data)=="table" and data.sounding or tonumber((tostring(data):match('"sounding"%s*:%s*(%d+)') or ""))
  if snd ~= nil then S.box_sounding = (snd == 1) end
  if text and text ~= S.track_text then S.track_text = text; say("MS3D | "..text) end
+end)
+-- v5.7: aviso do plugin (ms3d:notice) — o plugin desiste da espera de
+-- "play" e avisa (ex.: "Spotify nao respondeu..."); o menu mostra via
+-- say(), sem tocar no texto da faixa nem no estado Tocar/Pausar.
+vise.events.on("ms3d:notice",function(data)
+ local text=type(data)=="table" and data.text or tostring(data):match('"text"%s*:%s*"([^"]+)"')
+ if text then say("MS3D | "..text) end
 end)
 local function currentRide()
  local ped=call("PLAYER::PLAYER_PED_ID","->h")
@@ -3544,7 +3578,7 @@ end
 vise.on_tick(function(dt)
     if not S.tick_logged then
         S.tick_logged = true
-        log_now("tick rodando (MuseSound3D v5.3 — Fase 3.3)")
+        log_now("tick rodando (MuseSound3D v5.8 — Fase 3.9)")
         if S.hud_seen then
             log_now("on_hud rodando (overlay vivo)")
         end
@@ -3645,6 +3679,21 @@ vise.on_tick(function(dt)
         end
     end
 
+    -- v5.8: avisa o plugin quando o menu abre/fecha (bind F4→F6 no lado
+    -- do plugin, ms3d:menu) — detector de transição, um só lugar: cobre
+    -- o toggle do F4 e o go_back() (Backspace/Insert/B). O plugin 0.3.9
+    -- manda o F6 via SendInput quando o menu abre (o F6 do VISE libera
+    -- o cursor no jogo) e de novo quando fecha (o cursor volta). Sem
+    -- AutoHotkey: o bind vive dentro do mod. O emit acontece no tick
+    -- seguinte à transição (um frame de atraso no máximo).
+    if S.menu_open_sent == nil then S.menu_open_sent = false end
+    if S.menu_open ~= S.menu_open_sent then
+        S.menu_open_sent = S.menu_open
+        if vise.events and vise.events.emit then
+            pcall(vise.events.emit, "ms3d:menu", S.menu_open and '{"open":1}' or '{"open":0}')
+        end
+    end
+
     -- Lógica real (v3): caixas, música, LEDs, portas, carga — com o menu
     -- aberto ou fechado. Drena a fila de ações do menu neste mesmo tick.
     local okU, errU = pcall(ACT.update, dt)
@@ -3684,4 +3733,4 @@ vise.on_unload(function(reason)
     log_now("descarregado (" .. tostring(reason) .. ")")
 end)
 
-log_now("MuseSound3D v5.6 carregado — Fase 3.7 (Tocar/Pausar no primeiro aperto e com o estado real; trava igual à v5.3) — aperte F4 no jogo")
+log_now("MuseSound3D v5.8 carregado — Fase 3.9 (F4 abre o menu e o plugin manda o F6, cursor livre sem AutoHotkey; trava igual à v5.3) — aperte F4 no jogo")

@@ -20,6 +20,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <cwchar>  // v0.3.8: wcscmp na busca da janela do Spotify
 #include <memory>
 #include <mutex>
 #include <string>
@@ -35,8 +36,9 @@
 #include "mp3/library.h"
 #include "mp3/player.h"
 #include "output.h"
-#include "spotify_cmd.h"    // v0.3.7: decisão pura de Tocar/Pausar (testável)
-#include "status_payload.h"  // v0.3.7: JSON de ms3d:status (testável)
+#include "spotify_cmd.h"    // v0.3.8: decisão pura de Tocar/Pausar (testável)
+#include "status_payload.h"  // v0.3.8: JSON de ms3d:status/notice (testável)
+#include "menu_f6.h"         // v0.3.9: decisão pura do bind F4→F6 (testável)
 
 namespace {
 
@@ -59,8 +61,57 @@ void diag_write(const std::wstring& dir, const char* msg) {
 
 using namespace glsb;
 
+// --- v0.3.8 (portado da v0.3.5): tecla de mídia DIRETO na janela do Spotify ---
+// O SendInput global (VK_MEDIA_PLAY_PAUSE) vai para a sessão de mídia
+// ATIVA do Windows — no teste v0.3.7, o YouTube do navegador estava
+// aberto JUNTO com o Spotify e a tecla foi para ele: o Tocar mandou a
+// tecla 4x (retries 1/3, 2/3, 3/3) e o áudio nunca veio (audio=nao em
+// todas as linhas de status depois da primeira). Cada retry do tick
+// alternava o YouTube. Postar WM_APPCOMMAND na janela do processo
+// Spotify.exe entrega a tecla SÓ a ele — é o mecanismo que o Windows
+// usa para entregar a tecla à janela em foco; o Spotify trata
+// APPCOMMAND_MEDIA_* na janela principal (classe SpotifyMainWindow).
+// Sem janela do Spotify, o fallback é a tecla global (comportamento
+// antigo, com aviso no log).
+// SMTC (Play/Pause ABSOLUTO por sessão) foi reavaliado e NÃO implementado:
+// ~250 linhas de ABI WinRT não compiláveis nem testáveis nesta VM; um
+// nome de interface errado quebra o build no GitHub. Ver spotify_cmd.h.
+// SMTC fica para uma fase futura (junto com o nome da faixa).
+int app_command_for_vk(WORD vk) {
+    switch (vk) {
+        case VK_MEDIA_PLAY_PAUSE: return APPCOMMAND_MEDIA_PLAY_PAUSE;    // 14
+        case VK_MEDIA_NEXT_TRACK: return APPCOMMAND_MEDIA_NEXTTRACK;     // 11
+        case VK_MEDIA_PREV_TRACK: return APPCOMMAND_MEDIA_PREVIOUSTRACK;  // 12
+        default: return 0;
+    }
+}
+
+struct FindSpotifyWindowCtx {
+    DWORD pid;
+    HWND by_class = nullptr;  // SpotifyMainWindow
+    HWND visible = nullptr;   // primeira top-level visível
+    HWND any = nullptr;       // primeira top-level (mesmo oculta)
+};
+
+BOOL CALLBACK find_spotify_window_cb(HWND hwnd, LPARAM lParam) {
+    auto* ctx = reinterpret_cast<FindSpotifyWindowCtx*>(lParam);
+    DWORD pid = 0;
+    GetWindowThreadProcessId(hwnd, &pid);
+    if (pid != ctx->pid) return TRUE;
+    if (GetWindow(hwnd, GW_OWNER) != nullptr) return TRUE;  // só top-level
+    wchar_t cls[64]{};
+    GetClassNameW(hwnd, cls, 64);
+    if (std::wcscmp(cls, L"SpotifyMainWindow") == 0) {
+        ctx->by_class = hwnd;
+        return FALSE;  // achou a principal — para
+    }
+    if (ctx->any == nullptr) ctx->any = hwnd;
+    if (ctx->visible == nullptr && IsWindowVisible(hwnd)) ctx->visible = hwnd;
+    return TRUE;
+}
+
 constexpr const char* kPluginName = "MuseSound3DBox";
-constexpr const char* kVersion = "0.3.7";
+constexpr const char* kVersion = "0.3.9";
 constexpr const char* kAuthor = "Muse/Juan (GPL-3.0, see README-BUILD.md)";
 
 // Single active source (Spotify XOR MP3). Stored as int for std::atomic.
@@ -115,6 +166,7 @@ struct Plugin {
     vise_handle_t car_handle{};
     vise_handle_t cmd_handle{};      // v0.3.0: "ms3d:cmd" subscription
     vise_handle_t spotify_handle{};  // v0.3.0: "ms3d:spotify_cmd" subscription
+    vise_handle_t menu_handle{};     // v0.3.9: "ms3d:menu" subscription (bind F4→F6)
     bool registered = false;
 
     Config config{};
@@ -157,6 +209,13 @@ struct Plugin {
     // play_wait_since_ms_ == 0: sem espera ativa.
     std::atomic<long long> play_wait_since_ms_{0};
     std::atomic<int> play_retries_{0};
+    // v0.3.8 (portado da v0.3.5): a espera começou no COLD-START (o Spotify
+    // ainda NÃO rodava quando o play veio — auto-start por URI)? true = o
+    // retry do tick pode reenviar a tecla até 3x (o app está subindo);
+    // false = caso "quente" (o Spotify já rodava e a tecla já foi 1x):
+    // sem áudio após 5 s, NÃO reenvia — cada retry alternava o YouTube
+    // no teste v0.3.7. Em vez disso, desiste e avisa o usuário (ms3d:notice).
+    std::atomic<bool> play_cold_start_{false};
     // v0.3.7: último estado "soando" emitido em ms3d:status (-1 = nunca
     // emitido; o .luau lê S.box_sounding para o rótulo Tocar/Pausar).
     std::atomic<int> last_sounding_{-1};
@@ -218,6 +277,16 @@ struct Plugin {
                                 mp3->is_flowing());
         host.emit_event("ms3d:status",
                         ms3d::build_status_payload(text, snd, aud),
+                        VISE_EVENT_EMIT_NONE);
+    }
+
+    // v0.3.8 (portado da v0.3.5): aviso de uma linha para o menu (o .luau
+    // mostra via say(), sem tocar no texto da faixa nem no estado
+    // Tocar/Pausar). Ex.: "Spotify nao respondeu - pause a midia do
+    // navegador e aperte Tocar de novo" (tecla quente sem áudio — foi
+    // para outra sessão).
+    void emit_notice(const std::string& text) {
+        host.emit_event("ms3d:notice", ms3d::build_notice_payload(text),
                         VISE_EVENT_EMIT_NONE);
     }
 
@@ -397,9 +466,44 @@ struct Plugin {
         }
     }
 
-    // Envia uma tecla de mídia (SendInput) e registra o instante para o
-    // debounce. O log mantém o formato antigo "(%u/2)".
-    bool send_media_key(WORD vk, const char* name) {
+    // Envia a tecla de mídia para o Spotify: primeiro tenta a janela do
+    // app (WM_APPCOMMAND — só o Spotify recebe); sem janela, a tecla
+    // global via SendInput (comportamento antigo) se allow_global.
+    // Retorna true se ALGUMA tecla foi enviada. Registra o instante para
+    // o debounce só quando enviou.
+    // v0.3.8 (portado da v0.3.5): sem janela E sem fallback global, retorna
+    // false sem enviar nada — o retry do cold-start usa assim (não manda
+    // a tecla global enquanto o app está subindo, para não acertar o
+    // YouTube).
+    bool send_media_key(WORD vk, const char* name, bool allow_global) {
+        const int cmd = app_command_for_vk(vk);
+        if (cmd != 0) {
+            const uint32_t pid = capture.spotify_pid();
+            if (pid != 0) {
+                FindSpotifyWindowCtx ctx{pid};
+                EnumWindows(find_spotify_window_cb,
+                            reinterpret_cast<LPARAM>(&ctx));
+                HWND hwnd = ctx.by_class ? ctx.by_class
+                            : (ctx.visible ? ctx.visible : ctx.any);
+                if (hwnd != nullptr) {
+                    PostMessageW(hwnd, WM_APPCOMMAND, 0,
+                                 static_cast<LPARAM>(cmd << 16));
+                    last_key_ms_.store(CarState::now_ms(),
+                                       std::memory_order_release);
+                    char buf[96];
+                    std::snprintf(buf, sizeof buf,
+                                  "spotifybox: media key %s enviada para o Spotify (janela)",
+                                  name);
+                    log_line(buf);
+                    return true;
+                }
+            }
+            if (!allow_global) {
+                log_line(std::string("spotifybox: media key ") + name +
+                         " adiada (janela do Spotify ainda nao existe)");
+                return false;
+            }
+        }
         INPUT in[2]{};
         in[0].type = INPUT_KEYBOARD;
         in[0].ki.wVk = vk;
@@ -409,15 +513,58 @@ struct Plugin {
         in[1].ki.dwFlags = KEYEVENTF_EXTENDEDKEY | KEYEVENTF_KEYUP;
         const UINT sent = SendInput(2, in, sizeof(INPUT));
         last_key_ms_.store(CarState::now_ms(), std::memory_order_release);
-        char buf[96];
-        std::snprintf(buf, sizeof buf, "spotifybox: media key %s enviada (%u/2)",
+        char buf[128];
+        std::snprintf(buf, sizeof buf,
+                      "spotifybox: media key %s enviada (%u/2) — sem janela do Spotify, tecla global (pode ir para outra sessao)",
                       name, sent);
         log_line(buf);
         return sent == 2;
     }
 
+    // --- v0.3.9: bind F4→F6 DENTRO do mod (sem AutoHotkey) ----------------
+    // O F6 do VISE libera o cursor no jogo quando o menu está aberto: o
+    // .luau v5.8 avisa por ms3d:menu {"open":1} ao abrir e {"open":0} ao
+    // fechar (detector de transição, só na mudança). Nos dois casos o
+    // plugin manda o F6 — ao abrir, o cursor fica livre; ao fechar, o
+    // cursor volta para o jogo (se o F6 for toggle; se for só soltar, o
+    // envio é inofensivo). Mesmo mecanismo do AutoHotkey (SendInput),
+    // só que de dentro do plugin — nenhuma tecla nova é inventada: VK_F6
+    // (0x75) é a tecla que o Juan já aperta no jogo. NÃO é trava de
+    // input: nada aqui bloqueia tecla do jogo (tópico 2 fora de escopo).
+    // O F6 não é tecla estendida (sem KEYEVENTF_EXTENDEDKEY, diferente
+    // da tecla de mídia acima) e não entra no debounce de tecla de mídia
+    // (last_key_ms_ é só do Spotify).
+    void send_f6(const char* why) {
+        INPUT in[2]{};
+        in[0].type = INPUT_KEYBOARD;
+        in[0].ki.wVk = VK_F6;
+        in[1].type = INPUT_KEYBOARD;
+        in[1].ki.wVk = VK_F6;
+        in[1].ki.dwFlags = KEYEVENTF_KEYUP;
+        const UINT sent = SendInput(2, in, sizeof(INPUT));
+        char buf[96];
+        std::snprintf(buf, sizeof buf,
+                      "spotifybox: F6 enviada (%u/2) (%s)", sent, why);
+        log_line(buf);
+    }
+
+    // --- VISE event: ms3d:menu (v0.3.9) ------------------------------------
+    // Payload do .luau v5.8: {"open":1} menu abriu, {"open":0} menu
+    // fechou. A decisão (1/0/-1) é pura em menu_f6.h, coberta pelo smoke
+    // test — aqui só executa: 1 ou 0 manda o F6; -1 só registra no log.
+    void on_ms3d_menu(std::string_view payload) {
+        const int open = ms3d::decide_menu_f6(payload);
+        if (open == 1) {
+            send_f6("menu abriu");
+        } else if (open == 0) {
+            send_f6("menu fechou");
+        } else {
+            log_line("spotifybox: ms3d:menu sem campo open valido (esperado 0/1)");
+        }
+    }
+
     // --- VISE event: ms3d:spotify_cmd — media keys (v0.2, renamed v0.3.0) ----
-    // Payload from the .luau v5.6 (menu Músicas, fonte Spotify):
+    // Payload from the .luau v5.8 (menu Músicas, fonte Spotify):
     // {"cmd":"play"|"pause"|"next"|"prev"}. "play"/"pause" são ABSOLUTOS
     // com noção de estado (v0.3.1): a tecla VK_MEDIA_PLAY_PAUSE é um
     // TOGGLE cego — mandar às cegas é o que fazia o "tocar no carro não
@@ -517,9 +664,13 @@ struct Plugin {
                     // v0.3.2: sem processo do Spotify, a tecla iria para
                     // outra sessão de mídia (ou para o nada). Abre o app e
                     // deixa o retry do tick mandar a tecla quando ele subir.
+                    // v0.3.8 (portado da v0.3.5): a espera nasce como
+                    // COLD-START — o retry do tick pode reenviar a tecla
+                    // até 3x (o app está subindo).
                     capture.ensure_spotify_running();
                     play_wait_since_ms_.store(now, std::memory_order_release);
                     play_retries_.store(0, std::memory_order_release);
+                    play_cold_start_.store(true, std::memory_order_release);
                     log_line("spotifybox: media key play adiada (Spotify iniciando)");
                     return;
                 case ms3d::SpotifyKeyAction::SkipDebounce:
@@ -530,11 +681,16 @@ struct Plugin {
                     break;
             }
             if (want_playing) {
+                // v0.3.8 (portado da v0.3.5): a espera nasce como caso
+                // "quente" (o Spotify já rodava e a tecla vai agora) — o
+                // retry do tick NÃO reenvia: sem áudio após 5 s, desiste
+                // e avisa o usuário.
                 play_wait_since_ms_.store(now, std::memory_order_release);
                 play_retries_.store(0, std::memory_order_release);
+                play_cold_start_.store(false, std::memory_order_release);
             }
         }
-        send_media_key(vk, name);
+        send_media_key(vk, name, /*allow_global=*/true);
     }
 
     // --- VISE tick: watchdog + beat/status emission -------------------------
@@ -584,6 +740,12 @@ struct Plugin {
         // ligar), tenta de novo sozinho até 3 vezes, com 5 s entre elas.
         // Só enquanto a fonte é o Spotify e o usuário não pausou. Sem
         // processo do Spotify, espera sem gastar tentativa.
+        // v0.3.8 (portado da v0.3.5): o retry só existe no COLD-START
+        // (decide_play_retry em spotify_cmd.h). No caso "quente" (o
+        // Spotify já rodava e a tecla foi 1x sem áudio — no teste
+        // v0.3.7 ela foi para o YouTube), NÃO reenvia: cada retry
+        // alternava o YouTube. Desiste e AVISA o usuário (ms3d:notice)
+        // — ele aperta Tocar de novo quando quiser.
         if (s == Source::spotify &&
             !spotify_paused_.load(std::memory_order_acquire)) {
             const long long wait_since =
@@ -597,20 +759,44 @@ struct Plugin {
                     play_wait_since_ms_.store(0, std::memory_order_release);
                     log_line("spotifybox: media key play sem resposta apos 30 s (Spotify nao iniciou?)");
                 } else if (now - wait_since >= 5000) {
-                    if (!capture.spotify_running()) {
-                        // Spotify ainda não subiu — continua esperando.
-                    } else if (play_retries_.load(std::memory_order_acquire) < 3) {
-                        play_retries_.fetch_add(1, std::memory_order_acq_rel);
-                        play_wait_since_ms_.store(now, std::memory_order_release);
-                        char buf[96];
-                        std::snprintf(buf, sizeof buf,
-                                      "spotifybox: media key play: tentando de novo (%d/3)",
-                                      play_retries_.load(std::memory_order_acquire));
-                        log_line(buf);
-                        send_media_key(VK_MEDIA_PLAY_PAUSE, "play");
-                    } else {
-                        play_wait_since_ms_.store(0, std::memory_order_release);
-                        log_line("spotifybox: media key play sem resposta apos 3 tentativas");
+                    const ms3d::PlayRetryAction action =
+                        ms3d::decide_play_retry(
+                            capture.spotify_running(),
+                            play_cold_start_.load(std::memory_order_acquire),
+                            play_retries_.load(std::memory_order_acquire),
+                            now - wait_since);
+                    switch (action) {
+                        case ms3d::PlayRetryAction::KeepWaiting:
+                            // Spotify ainda não subiu — continua esperando.
+                            break;
+                        case ms3d::PlayRetryAction::RetrySend: {
+                            // Cold-start: o app está subindo. Sem janela
+                            // ainda, NÃO manda a tecla global (iria para
+                            // outra sessão) — espera sem gastar tentativa.
+                            if (send_media_key(VK_MEDIA_PLAY_PAUSE, "play",
+                                               /*allow_global=*/false)) {
+                                play_retries_.fetch_add(1, std::memory_order_acq_rel);
+                                play_wait_since_ms_.store(now, std::memory_order_release);
+                                char buf[96];
+                                std::snprintf(buf, sizeof buf,
+                                              "spotifybox: media key play: tentando de novo (%d/3)",
+                                              play_retries_.load(std::memory_order_acquire));
+                                log_line(buf);
+                            } else {
+                                play_wait_since_ms_.store(now, std::memory_order_release);
+                            }
+                            break;
+                        }
+                        case ms3d::PlayRetryAction::GiveUpWarn: {
+                            play_wait_since_ms_.store(0, std::memory_order_release);
+                            if (play_cold_start_.load(std::memory_order_acquire)) {
+                                log_line("spotifybox: media key play sem resposta apos 3 tentativas");
+                            } else {
+                                log_line("spotifybox: media key play sem resposta (Spotify rodando, sem audio apos 1 tentativa — a tecla pode ter ido para outra sessao)");
+                            }
+                            emit_notice("Spotify nao respondeu - pause a midia do navegador e aperte Tocar de novo");
+                            break;
+                        }
                     }
                 }
             }
@@ -757,6 +943,11 @@ void VISE_CALL on_spotify_event(void* /*user*/, vise_str_view_t /*name*/,
     try { g_plugin.on_spotify_cmd(vise::view(payload)); } catch (...) {}
 }
 
+void VISE_CALL on_menu_event(void* /*user*/, vise_str_view_t /*name*/,
+                             vise_str_view_t payload) {
+    try { g_plugin.on_ms3d_menu(vise::view(payload)); } catch (...) {}
+}
+
 }  // namespace
 
 VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info) {
@@ -819,6 +1010,17 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info) {
         api.unregister_tick(g_plugin.tick_handle);
         return st;
     }
+    // v0.3.9: bind F4→F6 dentro do mod — o .luau v5.8 avisa quando o menu
+    // abre/fecha e o plugin manda o F6 (cursor livre sem AutoHotkey).
+    if (const auto st = api.subscribe_event("ms3d:menu", on_menu_event, nullptr,
+                                            &g_plugin.menu_handle);
+        st != VISE_OK) {
+        api.unsubscribe_event(g_plugin.spotify_handle);
+        api.unsubscribe_event(g_plugin.cmd_handle);
+        api.unsubscribe_event(g_plugin.car_handle);
+        api.unregister_tick(g_plugin.tick_handle);
+        return st;
+    }
 
     diag_write(g_plugin.dll_dir, "diag: subscribe_event done");
     g_plugin.host = api;
@@ -831,8 +1033,8 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info) {
     g_plugin.audio_running.store(true);
     diag_write(g_plugin.dll_dir, "diag: audio thread started");
     g_plugin.log_line(
-        "MuseSound3DBox v0.3.7 inicializado (Spotify + MP3 na caixa; "
-        "use o .luau v5.6 — eventos ms3d:* — e desative o vi_radio.asi no teste)");
+        "MuseSound3DBox v0.3.9 inicializado (Spotify + MP3 na caixa; "
+        "use o .luau v5.8 — eventos ms3d:* — e desative o vi_radio.asi no teste)");
     diag_write(g_plugin.dll_dir, "diag: init OK");
     return VISE_OK;
     } catch (...) {
@@ -860,6 +1062,8 @@ VISE_PLUGIN_SHUTDOWN(const vise_host_api_v1* host) {
         g_plugin.host.unsubscribe_event(g_plugin.cmd_handle);
     if (vise_handle_valid(g_plugin.spotify_handle))
         g_plugin.host.unsubscribe_event(g_plugin.spotify_handle);
+    if (vise_handle_valid(g_plugin.menu_handle))
+        g_plugin.host.unsubscribe_event(g_plugin.menu_handle);
     if (vise_handle_valid(g_plugin.tick_handle))
         g_plugin.host.unregister_tick(g_plugin.tick_handle);
     diag_write(g_plugin.dll_dir, "diag: shutdown end");

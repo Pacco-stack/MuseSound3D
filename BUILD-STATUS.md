@@ -8,14 +8,133 @@
 **a v0.3.0 mudou o protocolo para `ms3d:*`** (ver seção v0.3.0 abaixo)
 — `.asi` v0.3.0 só funciona com o `.luau` v5, e vice-versa.
 
-**Status: v0.3.7 source complete, NOT built, NOT tested in-game. Do not
+**Status: v0.3.9 source complete, NOT built, NOT tested in-game. Do not
 install this on Juan's PC yet — the Windows build + offline test
-(README-BUILD.md §2–3) must pass first. A v0.3.7 supersede a v0.3.3
-(tópico 1 corrigido sobre a base 0.3.3 — NÃO é continuação da
-0.3.4–0.3.6): subir o zip v0.3.7, não o v0.3.3.**
+(README-BUILD.md §2–3) must pass first. A v0.3.9 supersede a v0.3.8
+(bind F4→F6 dentro do mod, sem AutoHotkey — pedido do Juan): subir o zip
+v0.3.9, não o v0.3.8.**
 **v0.1.1 was built via GitHub Actions and tested in-game by Juan
 (2026-12-27): Spotify plays from the box in the truck bed, no stutter,
 good quality ("ficou otimo"). The v0.2–v0.2.3 changes below are untested.**
+
+## v0.3.9 (2026-12-28) — Fase 3.9: bind F4→F6 dentro do mod (sem AutoHotkey)
+
+**Motivo:** o Juan não queria instalar o AutoHotkey só para o mouse no
+menu ("não consigo fazer essa bind com o proprio mod sem ter esse
+programa ai?"). O F6 do VISE libera o cursor sozinho no jogo: aperta F4
+(menu abre), o F6 fica ativo, apertando F6 o jogo solta o cursor. Plugin
+**0.3.9** + `.luau` **v5.8** (3.736 linhas). Protocolo `ms3d:*` ganha o
+evento novo `ms3d:menu` (o resto inalterado). Log: `MuseSound3DBox v0.3.9
+start`. Artefato: `MuseSound3DBox-v0.3.9-windows-x64`. Verificado nesta
+VM: `.luau` `luau-compile 0.751 --only-parse` OK; validador VISE RODOU
+(os MESMOS 3 erros pré-existentes de model-hash, 0 warnings); C++ 10/10
+(com os headers REAIS do SDK); smoke test MP3/DSP **117/117** (103 da
+v0.3.8 + 14 da tabela `decide_menu_f6`) + validador JSON com `json.loads`
+de verdade (5 payloads de status/notice + 2 de menu) e controle negativo
++ check estrutural `check_menu_039.py` **27/27**.
+
+- **O que mudou (só isto):** `.luau` v5.8 emite `ms3d:menu` {"open":1/0}
+  SÓ na transição (detector no tick com `S.menu_open_sent`, cobre o
+  toggle do F4 e o `go_back()` de Backspace/Insert/B); o plugin 0.3.9
+  assina `ms3d:menu` e manda o F6 via `SendInput` (VK_F6 0x75, down+up)
+  ao abrir ("F6 enviada (menu abriu)") e ao fechar ("F6 enviada (menu
+  fechou)"). Decisão pura em `src/menu_f6.h` (`decide_menu_f6`). O
+  `windows.h` do `win-stubs/` ganhou `#define VK_F6 0x75` (só para o
+  check Linux; o `winuser.h` real já define).
+- **Preservado da 0.3.8:** WM_APPCOMMAND, `decide_play_retry` +
+  `ms3d:notice`, flag AUTORITÁRIO + frescor 0,25 s, botão único
+  Tocar/Pausar, JSON de status válido, carência de 5 s, guarda
+  `spotify_running()`, debounce de 1 s, cancelamento da espera. **A
+  trava fica EXATAMENTE como na 0.3.8** (121 controles, grupos {0,2}, só
+  `DISABLE_CONTROL_ACTION`) — tópico 2 fora de escopo por decisão do
+  Juan. ZERO `SET_INPUT_EXCLUSIVE`, ZERO `blockGameKey`, ZERO ViceHook,
+  ZERO diagnóstico.
+- **NÃO feito:** SMTC; painel (v6.x); nada de Spotify/DSP/MP3/gate. O
+  script `MuseSound3D-Mouse.ahk` NÃO foi apagado — fica guardado como
+  fallback se o teste no jogo falhar.
+- **Notas de verificação (honesto):** (1) o validador VISE rodou e deu
+  os mesmos 3 erros pré-existentes (0x96E180FBD7265F71 x2,
+  0x81BDC927EE9C8D03 x1), 0 warnings. (2) o check de sintaxe de
+  `src/plugin.cpp` usou os headers REAIS do SDK — o build MSVC no
+  GitHub continua sendo o check real. (3) o envio de F6 via SendInput
+  NÃO pode ser testado nesta VM — mesmo mecanismo do AutoHotkey, só que
+  de dentro do plugin; só o jogo prova; o log diz o que aconteceu.
+
+### How to test v0.3.9 (on Juan's PC, after a green Actions build)
+
+Install `.asi` + `.ini` in `plugins/`, `.luau` v5.8 in `scripts/`
+(replace BOTH). Log must start `MuseSound3DBox v0.3.9 start` and show
+`MuseSound3D v5.8 carregado`. SEM AutoHotkey rodando. Testar: (1) F4 abre
+o menu E o cursor fica livre — o mouse clica em abas/botões/sliders; log
+mostra "F6 enviada (menu abriu)"; (2) F4 fecha o menu e o cursor volta
+para o jogo (log: "F6 enviada (menu fechou)"); (3) setas continuam
+navegando, Enter abre, Backspace volta; (4) sem regressão: Tocar/Pausar
+no primeiro aperto, LED, tampa, passo em cm, volume, faixas, pulso do
+grave. Se o cursor NÃO soltar, o fallback é o script AHK guardado
+(`MuseSound3D-Mouse.ahk`).
+
+Base canônica: `work-0.3.9/` (= `github-repo/` = `build/`).
+
+## v0.3.8 (2026-12-28) — Fase 3.8: tecla de mídia só no Spotify (WM_APPCOMMAND, portado da v0.3.5, base 0.3.7)
+
+**Motivo:** teste em jogo da v0.3.7 (log `vise-b8920477.log`, 974 linhas):
+o gate da v0.3.7 FUNCIONOU (ZERO "media key play nao enviada"), mas a
+música nunca começou — o Tocar mandou a tecla global 4x (retries 1/3,
+2/3, 3/3) e audio=nao em todas as linhas de status. O Juan confirmou: o
+YouTube estava aberto JUNTO com o Spotify. Plugin **0.3.8** + `.luau`
+**v5.7** (3.708 linhas). Protocolo `ms3d:*` inalterado (+ `ms3d:notice`).
+Log: `MuseSound3DBox v0.3.8 start`. Artefato:
+`MuseSound3DBox-v0.3.8-windows-x64`. Verificado nesta VM: `.luau`
+`luau-compile 0.751 --only-parse` OK; natives (41) e literais hex
+idênticos aos da v5.6 (mesmos 3 hashes de modelo pré-existentes — o
+validador VISE não pôde ser rodado aqui, ver nota abaixo); C++ 10/10
+(plugin.cpp com stub mínimo de vise.hpp — ver nota abaixo); smoke test
+MP3/DSP **103/103** (92 da v0.3.7 + 10 decide_play_retry + 1 notice) +
+validador JSON com `json.loads` de verdade (5 payloads: 4 status + 1
+notice) e controle negativo (o payload da v0.3.4 é rejeitado).
+
+- **Portado da v0.3.5:** `WM_APPCOMMAND` direto na janela do Spotify
+  (`app_command_for_vk`, `FindSpotifyWindowCtx`/`find_spotify_window_cb`,
+  `spotify_pid()` em `src/capture.h/.cpp`) para TODOS os envios de tecla;
+  sem janela, fallback global logado. `decide_play_retry` +
+  `play_cold_start_` (retry só no cold-start; caso quente desiste e
+  avisa via `ms3d:notice`); `build_notice_payload` de volta; handler
+  `ms3d:notice` no `.luau` (say(), sem tocar em track_text/box_sounding).
+- **Preservado da 0.3.7:** flag AUTORITÁRIO + frescor 0,25 s, botão único
+  Tocar/Pausar, JSON de status válido, carência de 5 s, guarda
+  `spotify_running()`, debounce de 1 s, cancelamento da espera. **A trava
+  fica EXATAMENTE como na 0.3.7** (121 controles, grupos {0,2}, só
+  `DISABLE_CONTROL_ACTION`) — tópico 2 fora de escopo por decisão do Juan.
+- **Correção menor:** a linha de log do tick do `.luau` dizia
+  "MuseSound3D v5.3 — Fase 3.3" — agora "MuseSound3D v5.7 — Fase 3.8".
+- **NÃO feito:** SMTC (avaliado 2x, não implementado); painel (v6.x);
+  `ms3d:menu`.
+- **Notas de verificação (honesto):** (1) o validador VISE NÃO pôde ser
+  rodado — o checkout `vise/` falhou num check de risco de execução
+  (hooks `.git`), então nenhum arquivo dele foi usado; substituto: os
+  nomes de natives e os literais hex do `.luau` são IDÊNTICOS entre v5.6
+  e v5.7, então o resultado seria o mesmo por construção. (2) o check de
+  sintaxe de `src/plugin.cpp` usou um stub mínimo de `vise.hpp` escrito
+  à mão (`/tmp/stubs/vise.hpp`, nunca enviado no zip) — prova parse +
+  consistência interna, não as assinaturas reais do SDK; o build MSVC no
+  GitHub continua sendo o check real. (3) a entrega do WM_APPCOMMAND
+  numa janela real do Spotify NÃO pode ser testada nesta VM — se a janela
+  não for achada ou o Spotify ignorar a mensagem, cai no fallback global
+  e o log diz qual caminho tomou.
+
+### How to test v0.3.8 (on Juan's PC, after a green Actions build)
+
+Install `.asi` + `.ini` in `plugins/`, `.luau` v5.7 in `scripts/`
+(replace BOTH). Log must start `MuseSound3DBox v0.3.8 start` and show
+`MuseSound3D v5.7 carregado`. Testar: (1) YouTube aberto no navegador +
+Spotify pausado: Tocar liga o Spotify SEM mexer no YouTube; log mostra
+"media key play enviada para o Spotify (janela)"; (2) se o Spotify não
+responder, o menu avisa e NÃO martela a tecla; (3) Spotify fechado:
+Tocar abre o app e a música começa (cold-start); (4) MP3 (Pendrive) sem
+mudança; (5) sem regressão: Tocar/Pausar no primeiro aperto, LED, tampa,
+passo em cm, volume, faixas, pulso do grave.
+
+Base canônica: `work-0.3.8/` (= `github-repo/` = `build/`).
 
 ## v0.3.7 (2026-12-28) — Fase 3.7: Tocar/Pausar no primeiro aperto, estado real (tópico 1, base 0.3.3)
 

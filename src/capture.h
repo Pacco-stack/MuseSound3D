@@ -58,6 +58,12 @@ public:
     // v0.3.2: o processo do Spotify existe? (para o play não mandar a
     // tecla para outra sessão de mídia quando o Spotify nem está rodando).
     bool spotify_running();
+    // v0.3.8 (portado da v0.3.5): PID raiz do Spotify (0 = não rodando) —
+    // para a tecla de mídia ir DIRETO na janela dele (WM_APPCOMMAND) em
+    // vez da tecla global, que ia para o YouTube. Mesmo custo de
+    // spotify_running() (um snapshot de processos por chamada; só usado
+    // no envio da tecla).
+    uint32_t spotify_pid();
     bool has_audio() const { return heard_audio_.load(std::memory_order_acquire); }
     // Seconds since the last non-silent packet (for the "Spotify paused?" log).
     double seconds_since_audio() const;

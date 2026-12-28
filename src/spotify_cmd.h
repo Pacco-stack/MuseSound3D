@@ -84,4 +84,44 @@ inline SpotifyKeyAction decide_spotify_key(bool flowing, bool fresh,
     return SpotifyKeyAction::Send;
 }
 
+// v0.3.8 (portado da v0.3.5): o que o tick faz com uma espera de "play"
+// sem áudio ainda. O retry do tick só faz sentido no COLD-START (o
+// Spotify estava iniciando quando o play foi mandado — a tecla ainda
+// não tinha para onde ir). No caso "quente" (o Spotify JÁ rodava, a
+// tecla foi enviada 1x e não houve áudio — no teste v0.3.7 ela foi
+// para o YouTube, que estava aberto junto com o Spotify), NÃO reenvia:
+// cada retry alternava o YouTube (log v0.3.4: 4 teclas, retries 1/3,
+// 2/3, 3/3, "sem resposta apos 3 tentativas", nenhum áudio; log
+// v0.3.7: retries 1/3, 2/3, 3/3, audio=nao em todas as linhas de
+// status). Em vez disso, desiste e AVISA o usuário (GiveUpWarn — o
+// plugin emite ms3d:notice). O usuário aperta Tocar de novo quando
+// quiser (1 tentativa por aperto, com o debounce de 1 s).
+//   spotify_running: o processo do Spotify existe.
+//   cold_start: a espera começou com o Spotify AINDA NÃO rodando
+//     (auto-start por URI — o app estava subindo quando o play veio).
+//     false = caso "quente": o Spotify já rodava e a tecla já foi
+//     enviada 1x (no teste v0.3.7 ela foi para o YouTube).
+//   retries: quantas teclas o tick já reenviou nesta espera.
+//   wait_age_ms: ms desde o início da espera (o tick só decide a
+//     partir de 5 s; antes disso, KeepWaiting).
+enum class PlayRetryAction {
+    KeepWaiting,  // < 5 s, ou Spotify ainda não subiu — continua esperando
+                  // sem gastar tentativa.
+    RetrySend,    // cold-start, retries < 3: reenvia a tecla (o app está
+                  // subindo; a tecla ainda não tinha para onde ir).
+    GiveUpWarn,   // quente sem áudio, ou cold-start sem resposta após
+                  // 3 retries: desiste da espera E AVISA o usuário
+                  // (ms3d:notice) — nunca martela a tecla.
+};
+
+inline PlayRetryAction decide_play_retry(bool spotify_running,
+                                         bool cold_start, int retries,
+                                         long long wait_age_ms) {
+    if (wait_age_ms < 5000) return PlayRetryAction::KeepWaiting;
+    if (!spotify_running) return PlayRetryAction::KeepWaiting;
+    if (!cold_start) return PlayRetryAction::GiveUpWarn;
+    if (retries < 3) return PlayRetryAction::RetrySend;
+    return PlayRetryAction::GiveUpWarn;
+}
+
 }  // namespace ms3d

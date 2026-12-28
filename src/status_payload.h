@@ -1,6 +1,7 @@
 // MuseSound3DBox — status_payload.h
-// v0.3.7 (portado da v0.3.5): construção do payload JSON de ms3d:status.
-// Header-only para o smoke test validar com um parser JSON de verdade.
+// v0.3.8 (portado da v0.3.5, junto com o WM_APPCOMMAND): construção
+// do payload JSON de ms3d:status e ms3d:notice. Header-only para o
+// smoke test validar com um parser JSON de verdade.
 //
 // O BUG (log v0.3.4, 48x "Host event 'ms3d:status' dropped"): a v0.3.4
 // escreveu o payload com UM NÍVEL A MAIS de escape — o arquivo continha
@@ -15,10 +16,11 @@
 // python json.loads — o teste FALHA com o payload da v0.3.4 e PASSA com
 // este. Nunca montar JSON de evento na mão em plugin.cpp de novo.
 //
-// NOTA v0.3.7: o build_notice_payload da v0.3.5 NÃO veio — o ms3d:notice
-// (aviso "Spotify nao respondeu...") era parte do conserto do YouTube
-// (WM_APPCOMMAND), que NÃO foi portado para a 0.3.7 (tópico 2 fora de
-// escopo por decisão do Juan, 2026-12-28; o retry continua o da v0.3.3).
+// NOTA v0.3.8: o build_notice_payload da v0.3.5 VOLTOU — o ms3d:notice
+// (aviso "Spotify nao respondeu...") é parte do conserto do YouTube
+// (WM_APPCOMMAND + retry quente que desiste e avisa), portado da
+// v0.3.5 para a 0.3.8. Na v0.3.7 ele tinha ficado de fora junto com o
+// resto do conserto do YouTube.
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
@@ -48,6 +50,13 @@ inline std::string build_status_payload(const std::string& text,
     return std::string("{\"text\":\"") + json_escape(text) +
            "\",\"sounding\":" + (sounding ? "1" : "0") +
            ",\"audio\":" + (audio ? "1" : "0") + "}";
+}
+
+// ms3d:notice — aviso de uma linha para o menu (via say()), sem tocar
+// no texto da faixa nem no estado Tocar/Pausar. Ex.: "Spotify nao
+// respondeu - pause a midia do navegador e aperte Tocar de novo".
+inline std::string build_notice_payload(const std::string& text) {
+    return std::string("{\"text\":\"") + json_escape(text) + "\"}";
 }
 
 }  // namespace ms3d
