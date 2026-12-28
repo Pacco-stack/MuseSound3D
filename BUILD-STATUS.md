@@ -8,13 +8,107 @@
 **a v0.3.0 mudou o protocolo para `ms3d:*`** (ver seção v0.3.0 abaixo)
 — `.asi` v0.3.0 só funciona com o `.luau` v5, e vice-versa.
 
-**Status: v0.3.3 source complete, NOT built, NOT tested in-game. Do not
+**Status: v0.3.4 source complete, NOT built, NOT tested in-game. Do not
 install this on Juan's PC yet — the Windows build + offline test
-(README-BUILD.md §2–3) must pass first. A v0.3.3 supersede a v0.3.2:
-subir o zip v0.3.3, não o v0.3.2.**
+(README-BUILD.md §2–3) must pass first. A v0.3.4 supersede a v0.3.3:
+subir o zip v0.3.4, não o v0.3.3.**
 **v0.1.1 was built via GitHub Actions and tested in-game by Juan
 (2026-12-27): Spotify plays from the box in the truck bed, no stutter,
 good quality ("ficou otimo"). The v0.2–v0.2.3 changes below are untested.**
+
+## v0.3.4 (2026-12-28) — Fase 3.4
+
+**Motivo:** o Juan testou o plugin v0.3.3 + `.luau` v5.3 no jogo (log
+`vise-1ade4ef3.log`, 2085 linhas) e aprovou LED e passo de movimento,
+mas 2 problemas persistiram → plugin **0.3.4** + `.luau` **v5.4** (3.770
+linhas). Protocolo `ms3d:*` estendido: `ms3d:status` agora manda
+`sounding` (1 = a caixa soa de verdade) e `audio` (1 = áudio fluindo)
+além de `text`. Log: `MuseSound3DBox v0.3.4 start`. Artefato:
+`MuseSound3DBox-v0.3.4-windows-x64`. Verificado nesta VM: `.luau`
+`luau-compile 0.751 --only-parse` OK, validador VISE com os mesmos 3
+erros pré-existentes de model-hash e 0 warnings, C++ 10/10, smoke test
+MP3/DSP **86/86** (14 checks novos da decisão do gate Spotify).
+
+- **(1) Tocar/Pausar não funcionava no primeiro aperto — CAUSA RAIZ
+  (plugin + .luau):** o log v0.3.3 mostra o Juan apertando "Tocar" 10x
+  seguidas (linhas 1314–1336), TODAS recusadas — "media key play nao
+  enviada (Spotify ja esta tocando, audio ha 0.0 s)". O gate antigo
+  recusava o "play" quando o áudio fluía (`seconds_since_audio() < 2 s`),
+  MAS o flag `spotify_paused_` (que deixa a caixa muda) só virava quando
+  a tecla era de fato enviada. Quando o toggle cego VK_MEDIA_PLAY_PAUSE
+  dessincronizava (o "Pausar" do menu RESUMIU o Spotify em vez de pausar,
+  ou a tecla foi para outra sessão), ficava: Spotify tocando (áudio
+  fluindo) + caixa muda pelo flag — e todo "play" era recusado para
+  sempre. Deadlock. E mesmo no caso normal os primeiros apertos depois de
+  uma pausa eram comidos pelo gate (áudio há 1.5 s/1.7 s < 2 s). Correção:
+  (a) o flag da caixa virou AUTORITÁRIO — vira ANTES de qualquer
+  gate/debounce em `on_spotify_cmd` (`src/plugin.cpp`): "play" desmuta na
+  hora, "pause" emudece na hora; a tecla só alinha o Spotify real.
+  (b) A tecla só é enviada quando o estado real DIFERE do desejado —
+  decisão pura em `src/spotify_cmd.h` (novo, `ms3d::decide_spotify_key`,
+  coberta por 14 checks no smoke test), com o discriminador de frescor
+  (0,25 s) no caso ambíguo do "play" após "pause": áudio fresco (chegando
+  agora) = Spotify tocando de verdade → NÃO manda a tecla (só desmuta);
+  áudio parado há ≥ 0,25 s = pausa real → manda a tecla. No log v0.3.3 o
+  deadlock é sempre "audio ha 0.0 s" e as pausas reais são 0.3/0.6/1.5/1.7
+  s — o limiar 0,25 s separa os dois. (c) O menu virou UM botão só
+  ("Tocar"/"Pausar", rótulo dinâmico) que lê o estado REAL
+  (`S.box_sounding`, vindo do plugin em `ms3d:status` "sounding") — não
+  mais a crença local `S.playing`; o "Tocando/Pausado" do rodapé também.
+  O `say()` do status só dispara quando o texto MUDA (antes, cada status
+  repetia a linha). O grace de 5 s + retry (v0.3.2), o "não mandar tecla
+  para outra sessão", o cancelamento da espera e o debounce de 1 s (só na
+  tecla, nunca no flag) foram preservados. SMTC (Play/Pause ABSOLUTO via
+  Windows) foi avaliado e NÃO implementado — exige WinRT/C++/WinRT +
+  windowsapp.lib e sessão assíncrona por AppUserModelId, nada disso
+  compilável nem testável nesta VM; um erro ali trava a thread do jogo. O
+  sensor de áudio da captura (process-loopback só do Spotify) já dá o
+  estado real com a precisão que o gate precisa. SMTC fica para uma fase
+  futura (junto com o nome da faixa do Spotify).
+- **(2) Trava de input continua vazando — CAUSA RAIZ EM ABERTO (só
+  .luau):** a teoria D-pad/A-B da v0.3.3 NÃO se confirmou — 121 controles
+  e as setas/Enter/Backspace continuam chegando no jogo (log v0.3.3:
+  "trava de input disponivel: 121 controles", "trava de input ligada"
+  repetido). Investigação com o SDK em mãos: a assinatura
+  `"i32,u32,b->"` está certa (u32 é tipo documentado); o tick roda todo
+  frame (~22–26 Hz, "script ticks: 221 in the last 10 s"); o trainer do
+  VISE usa a mesma técnica; o GTA VI NÃO tem `IS_CONTROL_ENABLED`,
+  `IS_DISABLED_CONTROL_JUST_PRESSED`, `DISABLE_ALL_CONTROL_ACTIONS` nem
+  `DISABLE_ALL_CONTROL_ACTIONS_EXCEPT` (conferido em
+  `vise_natives.hpp` — 6.829 natives, build 1.0.2.1); os 4 hashes extras
+  do D-pad são inverificáveis daqui. Hipóteses restantes: (a) o disable
+  não pega (nome/hash errado, grupo errado, ou o tick do .luau — script
+  thread — roda DEPOIS do consumo de input do jogo no frame, então o
+  disable frame-scoped chega atrasado); (b) a ação não passa pelo PAD
+  (o jogo lê a tecla crua). Mudanças: LOCK_GROUPS {0,2} → {0,1,2} e
+  `PAD::SET_INPUT_EXCLUSIVE` junto com `DISABLE_CONTROL_ACTION` (mesmos
+  grupos/hashes, todo tick) — o exclusivo é o mecanismo RAGE para reservar
+  um controle; se persistir entre frames, resolve (a); se for
+  frame-scoped, é inofensivo. E um DIAGNÓSTICO que decide entre (a) e (b)
+  no próximo teste: 11 sondas (`PAD::IS_CONTROL_JUST_PRESSED`, grupos 0 e
+  2 — pisca/rádio/contexto/chute/celular/accept + 4 hashes do D-pad)
+  rodam todo tick; com o menu fechado só contam (prova que os nomes estão
+  certos); com o menu aberto cada disparo LOGA na hora ("trava diag:
+  <nome> DISPAROU com a trava ligada") e a abertura do menu resume os
+  contadores. Leitura: sonda disparou com o menu aberto = o disable NÃO
+  pegou; nenhuma sonda disparou E o jogo agiu = a ação não passa pelo PAD
+  — aí nenhum DISABLE_CONTROL_ACTION resolve e a próxima tentativa é a
+  trava no lado do plugin (host tick). WASD, F, câmera e pulo continuam
+  livres; Insert intocado.
+- **Menor:** init do plugin agora diz "use o .luau v5.4".
+
+### How to test v0.3.4 (on Juan's PC, after a green Actions build)
+
+Install `.asi` + `.ini` in `plugins/`, `.luau` v5.4 in `scripts/`
+(replace BOTH). Log must start `MuseSound3DBox v0.3.4 start`. Testar:
+(1) Spotify tocando → Pausar uma vez → Tocar uma vez: a música volta NA
+HORA, sem precisar martelar o botão; (2) com o menu aberto (F4): setas
+não ligam pisca nem rádio da cabine, Enter não interage, Backspace não
+chuta; WASD anda normal; F entra/sai do veículo; (3) no log, procurar as
+linhas "trava diag:" — se aparecerem com o menu aberto, dizer QUAIS
+nomes; se NÃO aparecerem e o jogo mesmo assim agir, dizer isso também
+(é o resultado que decide a próxima correção); (4) sem regressão: LED,
+passo de movimento, tampa, volume, faixas.
 
 ## v0.3.3 (2026-12-28) — Fase 3.3
 

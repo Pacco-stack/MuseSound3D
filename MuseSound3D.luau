@@ -1,6 +1,6 @@
--- MuseSound3D.luau — v5.3 (Fase 3.3: LED acompanha a caixa de verdade,
--- abafamento da tampa dentro e fora, passo de movimento, fontes
--- Pendrive/Spotify, trava de input completa)
+-- MuseSound3D.luau — v5.4 (Fase 3.4: Tocar/Pausar funciona no primeiro
+-- aperto e reflete o estado real do Spotify; trava de input com grupo 1,
+-- SET_INPUT_EXCLUSIVE e diagnóstico que prova se o disable pega)
 --
 -- MOD NOVO, SOMENTE SOM (sem suspensão a ar — ArLivre fora do escopo, por
 -- decisão do Juan, 2026-12-27). Baseado no GraveLivre.luau do Livre Auto
@@ -26,7 +26,24 @@
 --     canto superior esquerdo, tema escuro+ciano.
 -- O que ficou de fora e por quê está em PHASE3-STATUS.md.
 --
--- FASE 3.3 (esta versão): correções do teste em jogo da v5.2 — o LED
+-- FASE 3.4 (esta versão): correções do teste em jogo da v5.3 — Tocar/
+-- Pausar agora é UM botão só cujo rótulo reflete o estado REAL (o plugin
+-- manda "sounding" em ms3d:status: a caixa soa de verdade = áudio
+-- fluindo E sem pause do menu); no plugin, o flag da caixa virou
+-- AUTORITÁRIO (vira antes de qualquer gate/debounce) e a tecla só vai
+-- quando o estado real difere do desejado, com o discriminador de frescor
+-- (0,25 s) no caso ambíguo do "play" após "pause" — é o que resolve o
+-- deadlock do log v0.3.3 (10x "Tocar" recusado com "audio ha 0.0 s").
+-- A trava de input ganha o grupo 1, SET_INPUT_EXCLUSIVE junto com
+-- DISABLE_CONTROL_ACTION e um DIAGNÓSTICO (IS_CONTROL_JUST_PRESSED nas
+-- sondas): se uma sonda disparar com o menu aberto, o disable NÃO pegou
+-- naquele controle; se nenhuma disparar e o jogo mesmo assim agir, a ação
+-- não passa pelo PAD. A causa raiz da trava continua em aberto (a teoria
+-- D-pad/A-B da v5.3 não se confirmou — 121 controles e o jogo continua
+-- recebendo); o diagnóstico do próximo teste decide entre "disable não
+-- pega" e "ação não passa pelo PAD".
+--
+-- FASE 3.3: correções do teste em jogo da v5.2 — o LED
 -- acompanha a caixa de verdade (a v5.2 compensava com a velocidade da
 -- caixa, mas uma entidade ANEXADA não tem velocidade própria — a fonte
 -- certa é o veículo); o abafamento da tampa agora vale DENTRO do carro
@@ -118,8 +135,15 @@ local THEME = {
 -- conhecido: INPUT_SPRINT está DENTRO (o Enter físico é o botão A, que
 -- inclui correr) — com o menu aberto o Shift não corre, só anda; em
 -- compensação o Enter não dispara mais corrida nem freio de mão.
+-- v5.4: a trava ganha o grupo 1 e SET_INPUT_EXCLUSIVE junto com o
+-- disable (o exclusivo é o mecanismo RAGE para reservar um controle — se
+-- ele persistir entre frames, resolve (a); se for frame-scoped como o
+-- disable, é inofensivo). O GTA VI NÃO tem IS_CONTROL_ENABLED nem
+-- IS_DISABLED_CONTROL_JUST_PRESSED (conferido em vise_natives.hpp) nem
+-- DISABLE_ALL_CONTROL_ACTIONS_EXCEPT — o diagnóstico usa
+-- IS_CONTROL_JUST_PRESSED, que lê o estado DESABILITADO.
 -- ---------------------------------------------------------------------------
-local LOCK_GROUPS = { 0, 2 }
+local LOCK_GROUPS = { 0, 1, 2 }  -- v5.4: grupo 1 junto (o trainer usa {0,2})
 local LOCK_CONTROLS = {
     -- Setas no contexto de frontend (menu do jogo) — é aqui que a seta para
     -- cima abria o celular com o menu aberto.
@@ -193,6 +217,34 @@ local LOCK_CONTROLS = {
 -- esq.), #197 (veículo, D-pad esq.), #215 (veículo, D-pad dir.), #298
 -- (carro, D-pad esq.). Um hash errado aqui é no-op, como um nome errado.
 local LOCK_EXTRA_HASHES = { 0x3A87B2D8, 0x7D7CF35A, 0x41E80497, 0x9046260A }
+-- v5.4 — DIAGNÓSTICO da trava (LOCK_PROBES): o GTA VI NÃO tem
+-- IS_CONTROL_ENABLED nem IS_DISABLED_CONTROL_JUST_PRESSED (não existem
+-- na lista de natives 1.0.2.1, conferido em vise_natives.hpp); o que
+-- existe é PAD::IS_CONTROL_JUST_PRESSED / IS_CONTROL_PRESSED /
+-- GET_CONTROL_VALUE. Um controle DESABILITADO lê como "não pressionado"
+-- (é o comportamento RAGE — por isso existe IS_DISABLED_CONTROL_* no
+-- GTA V como contraparte): se IS_CONTROL_JUST_PRESSED disparar com o
+-- menu aberto, o disable NÃO pegou naquele controle (nome/hash errado,
+-- grupo errado ou ordem do tick). Se nenhuma sonda disparar e o jogo
+-- mesmo assim agir (pisca/rádio/chute), a ação NÃO passa pelo PAD —
+-- lê a tecla crua. As sondas rodam todo tick (menu aberto OU fechado):
+-- com o menu fechado só contam (prova que os nomes estão certos — a
+-- tecla mapeia para eles); com o menu aberto cada disparo LOGA na hora.
+local LOCK_PROBES = {
+    -- { nome, hash-ou-nome } — nome vira joaat no carregamento.
+    { "VEH_NEXT_RADIO", "INPUT_VEH_NEXT_RADIO" },    -- rádio da cabine (2x seta esq.)
+    { "VEH_PREV_RADIO", "INPUT_VEH_PREV_RADIO" },
+    { "CONTEXT", "INPUT_CONTEXT" },                   -- Enter interage
+    { "ATTACK", "INPUT_ATTACK" },                     -- Backspace chuta
+    { "MELEE_LIGHT", "INPUT_MELEE_ATTACK_LIGHT" },    -- Backspace chuta (leve)
+    { "PHONE", "INPUT_PHONE" },                       -- celular (seta p/ cima)
+    { "FRONTEND_ACCEPT", "INPUT_FRONTEND_ACCEPT" },   -- Enter no menu
+    { "DPAD_PE_ESQ", 0x3A87B2D8 },                    -- hash extra #97
+    { "DPAD_VEIC_ESQ", 0x7D7CF35A },                  -- hash extra #197
+    { "DPAD_VEIC_DIR", 0x41E80497 },                  -- hash extra #215
+    { "DPAD_CARRO_ESQ", 0x9046260A },                 -- hash extra #298
+}
+local LOCK_PROBE_HASHES = {}  -- preenchido no carregamento ({name=, hash=})
 local LOCK_HASHES = {}  -- preenchido no carregamento (vise.joaat)
 
 -- ---------------------------------------------------------------------------
@@ -269,6 +321,7 @@ local S = {
     manual_src = false,     -- o usuário escolheu a fonte no menu (desliga a detecção até reativar)
     pending_page = nil,     -- página pedida por uma ação do tick (ex.: "Montagem")
     track_text = nil,       -- último texto do player (p/ "Faixa atual")
+    box_sounding = nil,     -- a caixa soa de verdade? (plugin, ms3d:status "sounding"; nil = sem leitura ainda)
     pending_actions = {},   -- fila de ações do menu (o tick executa)
     confirmLeft = 0,        -- janela de confirmação de exclusão (s)
     detectTimer = 0,        -- (v5.3: sem uso — a detecção automática saiu)
@@ -401,6 +454,12 @@ do
             end
             for _, h in ipairs(LOCK_EXTRA_HASHES) do
                 t[#t + 1] = h
+            end
+            -- v5.4: sondas do diagnóstico (LOCK_PROBES): nome vira joaat,
+            -- hash literal entra direto.
+            for _, p in ipairs(LOCK_PROBES) do
+                local h = type(p[2]) == "number" and p[2] or vise.joaat(p[2])
+                LOCK_PROBE_HASHES[#LOCK_PROBE_HASHES + 1] = { name = p[1], hash = h }
             end
             return t
         end)
@@ -1434,7 +1493,10 @@ local musicLast={}
 local musicModes={"Auto","Aberto","Abafado"}
 vise.events.on("ms3d:status",function(data)
  local text=type(data)=="table" and data.text or tostring(data):match('"text"%s*:%s*"([^"]+)"')
- if text then S.track_text = text; say("MS3D | "..text) end
+ -- v5.4: "sounding" do plugin (estado real) — ver comentário acima.
+ local snd=type(data)=="table" and data.sounding or tonumber((tostring(data):match('"sounding"%s*:%s*(%d+)') or ""))
+ if snd ~= nil then S.box_sounding = (snd == 1) end
+ if text and text ~= S.track_text then S.track_text = text; say("MS3D | "..text) end
 end)
 local function currentRide()
  local ped=call("PLAYER::PLAYER_PED_ID","->h")
@@ -2550,6 +2612,10 @@ function ACT.run_action(e)
             ACT.media_cmd("play")
         elseif id == "pause" then
             ACT.media_cmd("pause")
+        elseif id == "play_pause" then
+            -- v5.4: o rótulo já reflete o estado real — o comando é o
+            -- oposto do estado atual (soando -> pausar, parado -> tocar).
+            ACT.media_cmd(S.box_sounding and "pause" or "play")
         elseif id == "prev" then
             ACT.media_cmd("prev")
         elseif id == "next" then
@@ -2962,8 +3028,12 @@ local function rows_for_page(page)
         return {
             back_row(),
             { id = "page:fonte", label = "Fonte dos graves", kind = "submenu", target = "fonte" },
-            { id = "play", label = "Tocar", kind = "action" },
-            { id = "pause", label = "Pausar", kind = "action" },
+            -- v5.4: Tocar/Pausar virou UM botão só, com o rótulo refletindo
+            -- o estado REAL (S.box_sounding, vindo do plugin em
+            -- ms3d:status): soando = "Pausar", parado = "Tocar". Dois
+            -- botões fixos convidavam a martelar o Tocar quando o toggle
+            -- cego dessincronizava (log v0.3.3: 40x Tocar, 31x recusado).
+            { id = "play_pause", label = (S.box_sounding and "Pausar" or "Tocar"), kind = "action" },
             { id = "prev", label = "Faixa anterior", kind = "action" },
             { id = "next", label = "Próxima faixa", kind = "action" },
             { id = "album_prev", label = "Álbum anterior", kind = "action" },
@@ -3109,7 +3179,7 @@ local function do_action(id, row)
         led_speed = {}, gain_cycle = {},
         src_pasta = {}, src_spotify = {}, src_status = {},
         track_now = {}, refresh_list = {},
-        play = {}, pause = {}, prev = {}, next = {}, album_prev = {}, album_next = {}, stop = {},
+        play = {}, pause = {}, play_pause = {}, prev = {}, next = {}, album_prev = {}, album_next = {}, stop = {},
         link = {}, sensor_set = { kind = row.skind }, abafamento = {}, sensor_status = {},
         door = { door = row.door, mode = row.mode },
         doors_release = {}, cargo = {},
@@ -3248,9 +3318,40 @@ local function lock_game_input()
     for _, group in ipairs(LOCK_GROUPS) do
         for _, hash in ipairs(LOCK_HASHES) do
             pcall(call, "PAD::DISABLE_CONTROL_ACTION", "i32,u32,b->", group, hash, true)
+            -- v5.4: SET_INPUT_EXCLUSIVE junto (mesmo grupo/hash) — ver
+            -- comentário v5.4 acima de LOCK_GROUPS.
+            pcall(call, "PAD::SET_INPUT_EXCLUSIVE", "i32,u32->", group, hash)
         end
     end
     S.lock_active = true
+end
+
+-- v5.4 — DIAGNÓSTICO da trava (lê o estado DESABILITADO): roda todo tick
+-- (menu aberto OU fechado), mas só LOGA quando uma sonda dispara com o
+-- menu aberto. Com o menu fechado só conta (prova que os nomes estão
+-- certos — a tecla mapeia para eles). Contadores em S.lock_diag.
+-- Leitura: sonda disparou com o menu aberto = o disable NÃO pegou
+-- naquele controle. Nenhuma sonda disparou E o jogo agiu = a ação não
+-- passa pelo PAD (tecla crua) — aí nenhum DISABLE_CONTROL_ACTION resolve.
+local function lock_diag_tick()
+    S.lock_diag = S.lock_diag or { fired_open = 0, fired_closed = 0 }
+    if not S.native_ok or #LOCK_PROBE_HASHES == 0 then
+        return
+    end
+    local call = vise.native.call
+    for _, p in ipairs(LOCK_PROBE_HASHES) do
+        for _, group in ipairs({ 0, 2 }) do
+            local ok, v = pcall(call, "PAD::IS_CONTROL_JUST_PRESSED", "i32,u32->b", group, p.hash)
+            if ok and v == true then
+                if S.menu_open then
+                    S.lock_diag.fired_open = S.lock_diag.fired_open + 1
+                    log_now("trava diag: " .. p.name .. " DISPAROU com a trava ligada (grupo " .. group .. ", disable nao pegou)")
+                else
+                    S.lock_diag.fired_closed = S.lock_diag.fired_closed + 1
+                end
+            end
+        end
+    end
 end
 
 
@@ -3400,9 +3501,12 @@ local function draw_menu_window()
 
         vise.ui.separator()
         -- Status (só leitura do estado local).
+        -- v5.4: estado REAL (box_sounding); S.playing só como fallback.
+        local sounding = S.box_sounding
+        if sounding == nil then sounding = S.playing end
         vise.ui.text("Fonte: " .. FONTE_NOME[S.fonte]
             .. "  |  Volume: " .. tostring(S.volume) .. "%"
-            .. "  |  " .. (S.playing and "Tocando" or "Pausado"))
+            .. "  |  " .. (sounding and "Tocando" or "Pausado"))
         local sb = ACT.selected_box()
         vise.ui.text("Caixas: " .. #boxes .. "/12"
             .. (sb and ("  |  #" .. selected .. " " .. labels[sb.id] .. " / " .. profiles[sb.voice + 1]) or ""))
@@ -3536,6 +3640,17 @@ vise.on_tick(function(dt)
             log_now("menu ABERTO (F4)")
             if S.native_ok then
                 log_now("trava de input ligada (setas + Enter + Backspace no menu, WASD livre)")
+                -- v5.4: resumo do diagnóstico (ver lock_diag_tick): quantas
+                -- vezes as sondas dispararam com o menu FECHADO até aqui
+                -- (prova que os nomes dos controles estão certos — a tecla
+                -- mapeia para eles) e quantas com o menu ABERTO (se > 0, o
+                -- disable NÃO pegou).
+                if S.lock_diag then
+                    log_now("trava diag: sondando " .. tostring(#LOCK_PROBE_HASHES)
+                        .. " controles; com o menu fechado as sondas dispararam "
+                        .. tostring(S.lock_diag.fired_closed) .. "x; com o menu aberto "
+                        .. tostring(S.lock_diag.fired_open) .. "x")
+                end
             else
                 log_now("SEM trava de input (natives off) — setas/Enter chegam no jogo")
             end
@@ -3608,6 +3723,11 @@ vise.on_tick(function(dt)
         end
     end
 
+    -- v5.4: diagnóstico da trava — roda TODO tick (menu aberto OU
+    -- fechado), mas só LOGA quando uma sonda dispara com o menu aberto.
+    -- Com o menu fechado só conta (prova que os nomes estão certos).
+    lock_diag_tick()
+
     -- Lógica real (v3): caixas, música, LEDs, portas, carga — com o menu
     -- aberto ou fechado. Drena a fila de ações do menu neste mesmo tick.
     local okU, errU = pcall(ACT.update, dt)
@@ -3647,4 +3767,4 @@ vise.on_unload(function(reason)
     log_now("descarregado (" .. tostring(reason) .. ")")
 end)
 
-log_now("MuseSound3D v5.3 carregado — Fase 3.3 (LED, tampa dentro/fora, passo de movimento, Pendrive/Spotify, trava completa) — aperte F4 no jogo")
+log_now("MuseSound3D v5.4 carregado — Fase 3.4 (Tocar/Pausar no primeiro aperto e com o estado real; trava com grupo 1 + SET_INPUT_EXCLUSIVE + diagnóstico) — aperte F4 no jogo")
