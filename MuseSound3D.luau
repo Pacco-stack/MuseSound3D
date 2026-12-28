@@ -1,6 +1,7 @@
--- MuseSound3D.luau — v5.12 (Fase 3.13: setas FORA do menu — filtro de
--- teclas de navegação do ImGui no plugin + no_nav no window
--- (forward-compat para um VISE com o patch); trava igual à v5.3)
+-- MuseSound3D.luau — v5.13 (Fase 3.14: cursor PARA de bugar ao apertar
+-- F4 várias vezes — as teclas Insert+F6 agora vão com hold de 40 ms e
+-- intervalo de 20 ms; o Insert foi MANTIDO — provado necessário, ver
+-- a nota da Fase 3.14 abaixo; trava igual à v5.3)
 --
 -- MOD NOVO, SOMENTE SOM (sem suspensão a ar — ArLivre fora do escopo, por
 -- decisão do Juan, 2026-12-27). Baseado no GraveLivre.luau do Livre Auto
@@ -196,6 +197,49 @@
 -- IGNORA a chave (chaves desconhecidas na tabela são ignoradas, sem
 -- erro — read_opt_table_bool só lê as que conhece); num host com o
 -- patch, ela vale nativamente e o filtro vira redundante (inofensivo).
+-- Trava de input INTACTA (tópico 2 fora de escopo).
+--
+-- FASE 3.14 (esta versão): "o cursor ainda continua bugando quando fica
+-- apertando f4" (Juan, teste da v5.12, log vise-4dcf6d6d.log, 1.095
+-- linhas + vídeo 8,6 s, 2026-12-28). PROVA NO VÍDEO: menu FECHADO às
+-- 3,43 s SEM cursor (certo) e menu FECHADO às 5,72 s COM o cursor branco
+-- na calçada (errado) — intermitente, por UM toggle. O log está
+-- EQUILIBRADO (35 abrir / 35 fechar, 5 "F4 ignorado", Insert 70 / F6 70
+-- em pares, zero erros) — o descompasso NÃO está no nosso contador.
+-- MECANISMO (provado no fonte do VISE + no teste da v0.3.10): são DOIS
+-- toggles independentes por borda, sem estado absoluto — (1) Insert →
+-- visible_ do overlay (WndProc do núcleo: cada WM_KEYDOWN de Insert
+-- não-repetido chama toggle_visible(); o WndProc só entrega o mouse ao
+-- ImGui com visible_ — por isso o Insert existe); (2) F6 → trava de
+-- cursor do RUNNER (vodka.exe, fonte fechada — o cursor que o Juan vê
+-- é o ponteiro DO WINDOWS liberado pelo F6, NÃO o do ImGui: com
+-- use_default_window=false, io.MouseDrawCursor = visible_ &&
+-- cursor_visible_, e cursor_visible_ nunca é setado por ninguém na
+-- árvore — e na v0.3.10, só com F6, o cursor soltou com visible_ em
+-- falso, o que só o ponteiro do SO explica). O plugin mandava os dois
+-- pulsos com hold ZERO (down+up no mesmo SendInput): um pulso de 0 ms
+-- é invisível para qualquer consumidor que leia o estado da tecla por
+-- amostragem (GetAsyncKeyState bit 15) — um toggle se perde, o outro
+-- não, e os dois ficam dessincronizados por um. FIX (plugin 0.3.14):
+-- cada tecla agora vai com HOLD de 40 ms (down, espera, up) e intervalo
+-- de 20 ms entre Insert e F6 — 40 ms garante 2+ amostras até a 60 Hz e
+-- está longe dos ~500 ms do auto-repeat; a ordem continua Insert→F6.
+-- INSERT MANTIDO (pedido do Juan, 2026-12-28 20:36, "tira o insert tmb
+-- acredito q n seja ultil" — AVALIADO, NÃO APLICADO): sem o Insert o
+-- menu NÃO é clicável — provado no fonte (o WndProc só alimenta o mouse
+-- quando visible_; visible_ só muda com Insert/F2, e o F2 está
+-- DESLIGADO na config real do núcleo; o plugin luau não expõe nenhuma
+-- API de visibilidade — a bridge v1 só desenha — e vise_core_set_menu_
+-- open só seta um flag, não toca no overlay nem no cursor) E no teste
+-- da v0.3.10 (só F6: cursor livre, ZERO cliques abriram nada). Tirar o
+-- Insert também NÃO consertaria o cursor: o descompasso é do toggle do
+-- F6 no runner, não do Insert. O conserto limpo no host (patch em
+-- docs/vise-host-patch-overlay-visible.md) exporia a visibilidade
+-- ABSOLUTA ao plugin luau — aí sim o Insert poderia sair; o patch vive
+-- FORA do nosso repo. DIAGNÓSTICO: o status de 10 s com "nav=" só
+-- existia com a caixa ativa (dentro do handler de ms3d:car) — no teste
+-- de F4 sem caixa ele nunca aparecia; agora o on_tick do plugin emite
+-- a linha de nav a cada 10 s com o menu aberto, com ou sem caixa.
 -- Trava de input INTACTA (tópico 2 fora de escopo).
 --
 -- FASE 3.9: o bind F4→F6 vive DENTRO do mod — sem
@@ -471,7 +515,7 @@ local S = {
     confirmLeft = 0,        -- janela de confirmação de exclusão (s)
     detectTimer = 0,        -- (v5.3: sem uso — a detecção automática saiu)
     ver = "?",              -- versão do VISE (preenchida na carga)
-    last_action = "MuseSound3D v5.12 — Fase 3.13. Clique numa opção.",
+    last_action = "MuseSound3D v5.13 — Fase 3.14. Clique numa opção.",
     ui_available = false,
     hud_seen = false,
     hud_window_failed = false,  -- janela no on_hud deu erro (testar no PC)
@@ -3698,7 +3742,7 @@ vise.on_tick(function(dt)
     S.tick_n = (S.tick_n or 0) + 1
     if not S.tick_logged then
         S.tick_logged = true
-        log_now("tick rodando (MuseSound3D v5.12 — Fase 3.13)")
+        log_now("tick rodando (MuseSound3D v5.13 — Fase 3.14)")
         if S.hud_seen then
             log_now("on_hud rodando (overlay vivo)")
         end
@@ -3828,4 +3872,4 @@ vise.on_unload(function(reason)
     log_now("descarregado (" .. tostring(reason) .. ")")
 end)
 
-log_now("MuseSound3D v5.12 carregado — Fase 3.13 (painel estatico + rolagem nativa + debounce do F4 + filtro de setas; teclado desligado, só F4; trava igual à v5.3) — aperte F4 no jogo")
+log_now("MuseSound3D v5.13 carregado — Fase 3.14 (painel estatico + rolagem nativa + debounce do F4 + filtro de setas + teclas Insert+F6 com hold; teclado desligado, só F4; trava igual à v5.3) — aperte F4 no jogo")

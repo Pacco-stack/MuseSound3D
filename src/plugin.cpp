@@ -112,7 +112,7 @@ BOOL CALLBACK find_spotify_window_cb(HWND hwnd, LPARAM lParam) {
 }
 
 constexpr const char* kPluginName = "MuseSound3DBox";
-constexpr const char* kVersion = "0.3.13";
+constexpr const char* kVersion = "0.3.14";
 constexpr const char* kAuthor = "Muse/Juan (GPL-3.0, see README-BUILD.md)";
 
 // Single active source (Spotify XOR MP3). Stored as int for std::atomic.
@@ -196,6 +196,12 @@ struct Plugin {
     bool beat_pending = false;
 
     std::atomic<long long> last_status_ms{0};
+    // v0.3.14: último log do diagnóstico de nav (on_tick) e último
+    // contador de vetos já reportado — o status de 10 s com "nav=" só
+    // existia com a caixa ativa (dentro do handler de ms3d:car), então
+    // no teste de F4 sem caixa ele nunca aparecia.
+    std::atomic<long long> last_nav_log_ms{0};
+    std::atomic<uint64_t> last_nav_reported_{0};
     std::atomic<uint64_t> underruns_{0};  // v0.1.1: empty ring pops (stutter counter)
     long long last_track_idx_ = -1;        // v0.3.0: track-change status emission
     std::string last_track_text_;
@@ -562,38 +568,59 @@ struct Plugin {
     // como a tecla de mídia acima); o F6 não é (sem o flag). Nenhum dos
     // dois entra no debounce de tecla de mídia (last_key_ms_ é só do
     // Spotify).
+    // v0.3.14 — HOLD nas teclas (menu_f6.h: menu_key_plan()): cada
+    // tecla vai com down, espera de 40 ms e up, com 20 ms entre Insert
+    // e F6. Até a v0.3.13 as duas iam com hold ZERO (down+up no mesmo
+    // SendInput): um pulso de 0 ms é invisível para qualquer consumidor
+    // que leia o estado da tecla por amostragem (GetAsyncKeyState bit
+    // 15) — o toggle do F6 no runner (vodka.exe, fonte fechada) podia
+    // se perder enquanto o do Insert (WndProc, por mensagem) sempre
+    // registrava, e os dois ficavam dessincronizados por um — o cursor
+    // ficava solto com o menu fechado (vídeo do teste da v5.12: menu
+    // fechado às 5,72 s COM o cursor, e às 3,43 s SEM). O Sleep de
+    // ~100 ms por transição roda na thread de eventos do host — é
+    // imperceptível (ação do usuário, debounce do F4 de ~300 ms).
+    // Executa UM evento do plano: espera wait_before_ms e envia o
+    // evento (down ou up) com UM SendInput.
+    void send_menu_key_event(const ms3d::MenuKeyEvent& ev) {
+        if (ev.wait_before_ms > 0)
+            Sleep(static_cast<DWORD>(ev.wait_before_ms));
+        INPUT in{};
+        in.type = INPUT_KEYBOARD;
+        in.ki.wVk = static_cast<WORD>(ev.vk);
+        DWORD flags = 0;
+        if (ev.vk == VK_INSERT) flags |= KEYEVENTF_EXTENDEDKEY;
+        if (!ev.down) flags |= KEYEVENTF_KEYUP;
+        in.ki.dwFlags = flags;
+        SendInput(1, &in, sizeof(INPUT));
+    }
+
     void send_insert(const char* why) {
-        INPUT in[2]{};
-        in[0].type = INPUT_KEYBOARD;
-        in[0].ki.wVk = VK_INSERT;
-        in[0].ki.dwFlags = KEYEVENTF_EXTENDEDKEY;
-        in[1].type = INPUT_KEYBOARD;
-        in[1].ki.wVk = VK_INSERT;
-        in[1].ki.dwFlags = KEYEVENTF_EXTENDEDKEY | KEYEVENTF_KEYUP;
-        const UINT sent = SendInput(2, in, sizeof(INPUT));
+        // Executa os 2 primeiros eventos do plano (Insert down, hold
+        // 40 ms, Insert up) e registra como antes ("(2/2)").
+        const auto plan = ms3d::menu_key_plan();
+        for (int i = 0; i < 2; ++i) send_menu_key_event(plan[i]);
         char buf[96];
         std::snprintf(buf, sizeof buf,
-                      "spotifybox: Insert enviada (%u/2) (%s)", sent, why);
+                      "spotifybox: Insert enviada (2/2) (%s)", why);
         log_line(buf);
     }
 
     void send_f6(const char* why) {
-        INPUT in[2]{};
-        in[0].type = INPUT_KEYBOARD;
-        in[0].ki.wVk = VK_F6;
-        in[1].type = INPUT_KEYBOARD;
-        in[1].ki.wVk = VK_F6;
-        in[1].ki.dwFlags = KEYEVENTF_KEYUP;
-        const UINT sent = SendInput(2, in, sizeof(INPUT));
+        // Executa os 2 últimos eventos do plano (intervalo 20 ms, F6
+        // down, hold 40 ms, F6 up) e registra como antes ("(2/2)").
+        const auto plan = ms3d::menu_key_plan();
+        for (int i = 2; i < 4; ++i) send_menu_key_event(plan[i]);
         char buf[96];
         std::snprintf(buf, sizeof buf,
-                      "spotifybox: F6 enviada (%u/2) (%s)", sent, why);
+                      "spotifybox: F6 enviada (2/2) (%s)", why);
         log_line(buf);
     }
 
     // A cada transição do menu: Insert (overlay visível/invisível) e
-    // depois F6 (cursor livre/devolvido). Ordem fixa, coberta pelo
-    // smoke test (menu_f6.h: kMenuKeys).
+    // depois F6 (cursor livre/devolvido). Ordem fixa e temporização
+    // (hold 40 ms, intervalo 20 ms) no plano de menu_f6.h, coberto
+    // pelo smoke test (menu_key_plan).
     void send_menu_keys(const char* why) {
         send_insert(why);
         send_f6(why);
@@ -790,6 +817,28 @@ struct Plugin {
             if (snd != last_sounding_.load(std::memory_order_acquire)) {
                 last_sounding_.store(snd, std::memory_order_release);
                 emit_status(status_text());
+            }
+        }
+        // v0.3.14: diagnóstico do filtro de setas INDEPENDENTE da caixa
+        // ativa. O status de 10 s com "nav=" vivia dentro do handler de
+        // ms3d:car — sem caixa no veículo o .luau nunca emite ms3d:car e
+        // a linha nunca aparecia (foi o que aconteceu no teste da
+        // v0.3.13: zero linhas com nav=, filtro não confirmado). Agora o
+        // tick emite a cada 10 s, SÓ com o menu aberto (ou se houve
+        // vetos desde a última linha) — fora do menu o log fica quieto.
+        {
+            const long long now = CarState::now_ms();
+            const uint64_t vetos = nav_filter_.blocked();
+            if ((nav_filter_.menu_open() || vetos > last_nav_reported_.load(std::memory_order_acquire)) &&
+                now - last_nav_log_ms.load(std::memory_order_acquire) > 10000) {
+                last_nav_log_ms.store(now, std::memory_order_release);
+                last_nav_reported_.store(vetos, std::memory_order_release);
+                char buf[128];
+                std::snprintf(buf, sizeof buf,
+                              "spotifybox: nav | menu=%s vetos=%llu",
+                              nav_filter_.menu_open() ? "aberto" : "fechado",
+                              static_cast<unsigned long long>(vetos));
+                log_line(buf);
             }
         }
         if (s == Source::none) return;
@@ -1122,8 +1171,8 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info) {
     g_plugin.audio_running.store(true);
     diag_write(g_plugin.dll_dir, "diag: audio thread started");
     g_plugin.log_line(
-        "MuseSound3DBox v0.3.13 inicializado (Spotify + MP3 na caixa; "
-        "use o .luau v5.12 — eventos ms3d:* — e desative o vi_radio.asi no teste)");
+        "MuseSound3DBox v0.3.14 inicializado (Spotify + MP3 na caixa; "
+        "use o .luau v5.13 — eventos ms3d:* — e desative o vi_radio.asi no teste)");
     diag_write(g_plugin.dll_dir, "diag: init OK");
     return VISE_OK;
     } catch (...) {

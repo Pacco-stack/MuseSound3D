@@ -39,7 +39,7 @@ bool Logger::open(const std::wstring& dll_dir) {
     GetLocalTime(&st);
     char head[128];
     snprintf(head, sizeof head,
-             "--- MuseSound3DBox v0.3.13 start %04u-%02u-%02u %02u:%02u:%02u ---\n",
+             "--- MuseSound3DBox v0.3.14 start %04u-%02u-%02u %02u:%02u:%02u ---\n",
              st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
     write_all(f, head, strlen(head));
     FlushFileBuffers(f);
