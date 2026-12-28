@@ -73,7 +73,7 @@ normal offline. If the host reports an ABI mismatch, the VISE SDK version
 does not match the header this code was written against (ABI 1.10 in
 `vise/sdk/include/vise.h`); use the matching SDK release.
 
-## 4. Validate the .luau v5.1 (before copying it to the game)
+## 4. Validate the .luau v5.3 (before copying it to the game)
 
 From the VISE repo checkout (or wherever `validate-luau-scripts.py` lives):
 
@@ -95,7 +95,7 @@ plugins\
   MuseSound3DBox.ini
   (remover GraveLivreMusic.asi, se estiver lá — o motor MP3 é interno)
 scripts\
-  MuseSound3D.luau          <- v5.1
+  MuseSound3D.luau          <- v5.3
 MuseSound3D-Musicas\        <- criar ao lado da pasta do jogo, com MP3s (pastas = álbuns)
 ```
 
@@ -118,7 +118,7 @@ This plugin is a derivative work and must be distributed under
 - minimp3 (lieff, CC0 / public domain) — streaming MP3 decoder
   (`src/mp3/minimp3.h`, vendored, unmodified).
 - GraveLivre / Livre Auto (JuninOverdrive) — **not** modified; the
-  `.luau` v5.1 no longer uses `GraveLivreMusic.asi` (own MP3 engine) and
+  `.luau` v5.3 no longer uses `GraveLivreMusic.asi` (own MP3 engine) and
   the plugin no longer speaks the `glmusic:*` protocol. The only
   remaining dependency on the old mod is `GraveLivreRadio.asi` + `.dat`,
   used by the `.luau` alone for the radio bass pulse.

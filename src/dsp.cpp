@@ -18,6 +18,13 @@ namespace {
 //   InteriorVolume/ExteriorVolume still scale each side if wanted.
 //   lid: cutoff interpolates closed_cutoff_hz (lid 0) -> exterior_cutoff_hz
 //        (lid 100); rear adds muffling (sound "from behind the car").
+//        v0.3.3: the lid also muffles INSIDE the car. Before, the inside
+//        branch ignored lid entirely (cutoff 20000, dry 1.0, point 0.0),
+//        so a closed trunk muffled the sound outside but NOT inside
+//        (Juan's v0.3.2 video). The lid now affects both cases with the
+//        same interpolation shape; inside, the endpoints are the cabin's
+//        (closed 1500 Hz, not 600 — the door-speaker cabin mix keeps the
+//        treble alive, so driving with the trunk closed does not go dead).
 //   pan -85..85 -> -1..1, constant-power stereo gains.
 struct Targets {
     float gain_l, gain_r;
@@ -43,10 +50,20 @@ Targets compute_targets(const Config& c, const CarParams& p, bool active, float 
     // 0.707 * gain per ear, hard pan gives gain on one ear, 0 on the other.
     const float gl = base * std::sqrt((1.f - pan) * 0.5f);
     const float gr = base * std::sqrt((1.f + pan) * 0.5f);
-    if (p.inside == 1) {
-        return {gl, gr, 20000.f, 1.0f, 0.0f};
-    }
     const float lid = std::clamp(p.lid_pct / 100.0f, 0.f, 1.f);
+    if (p.inside == 1) {
+        // v0.3.3: o lid afeta o som DENTRO também (antes, este ramo
+        // devolvia cutoff 20000 / dry 1.0 / point 0.0 e ignorava o lid —
+        // o porta-malas fechado abafava fora e não abafava dentro).
+        // Mesma lei de interpolação de fora, com os extremos da cabine:
+        // fechado = 1500 Hz (o mix de cabine mantém o agudo vivo; 600 Hz
+        // deixaria o carro mudo de agudo dirigindo com a tampa fechada),
+        // aberto = 20000 Hz; dry 0.5 -> 1.0, point 0.3 -> 0.0.
+        const float cutoff = 1500.f + (20000.f - 1500.f) * lid;
+        const float dry = 0.5f + 0.5f * lid;
+        const float point = 0.3f * (1.f - lid);
+        return {gl, gr, cutoff, dry, point};
+    }
     float cutoff = c.closed_cutoff_hz + (c.exterior_cutoff_hz - c.closed_cutoff_hz) * lid;
     cutoff *= 1.0f - 0.5f * std::clamp(p.rear / 100.0f, 0.f, 1.f);
     const float dry = 0.35f + 0.65f * lid;   // closed lid: mostly muffled

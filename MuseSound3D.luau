@@ -1,5 +1,6 @@
--- MuseSound3D.luau — v5.2 (Fase 3.2: Insert/Enter no menu, abafamento do
--- porta-malas ao vivo, LED acompanha a caixa)
+-- MuseSound3D.luau — v5.3 (Fase 3.3: LED acompanha a caixa de verdade,
+-- abafamento da tampa dentro e fora, passo de movimento, fontes
+-- Pendrive/Spotify, trava de input completa)
 --
 -- MOD NOVO, SOMENTE SOM (sem suspensão a ar — ArLivre fora do escopo, por
 -- decisão do Juan, 2026-12-27). Baseado no GraveLivre.luau do Livre Auto
@@ -15,20 +16,33 @@
 --     (no original eram "Adicionar caixa" e "Ajustar caixa" separadas);
 --   * SEM "caixa no chão" (só no veículo);
 --   * SEM "Suspensão a ar";
---   * fonte com 3 opções — Músicas da pasta (Pendrive), Spotify na caixa,
---     Rádio do carro — e as 2 estações da rádio do jogo (Spotify e
---     Pendrive); volume e troca de faixa nas duas; álbum só para MP3;
---   * navegação em LISTA (Fase 1 aprovada), F4, trava de input de 16
---     controles (setas + Enter travados, WASD livre), canto superior esquerdo,
---     tema escuro+ciano.
+--   * fonte com 2 opções — Pendrive e Spotify — e as 2 estações da rádio
+--     do jogo (Spotify e Pendrive); volume e troca de faixa nas duas;
+--     álbum só para MP3; a 3ª opção ("Rádio do carro") saiu na v5.3
+--     (o Juan confirmou que ela faz a mesma função que o Spotify) e a
+--     detecção automática de fonte saiu junto (só detectava a rádio);
+--   * navegação em LISTA (Fase 1 aprovada), F4, trava de input de 121
+--     controles (setas/Enter/Backspace travados do jogo, WASD livre),
+--     canto superior esquerdo, tema escuro+ciano.
 -- O que ficou de fora e por quê está em PHASE3-STATUS.md.
 --
--- FASE 3.2 (esta versão): correções do teste em jogo da v5.1 — Insert
--- volta no menu como o Backspace e Enter só seleciona no menu (ambos
--- travados do jogo); o abafamento do porta-malas segue o ângulo AO VIVO
--- da tampa (antes, com caçamba "aberta", o lid ficava forçado em 100%
--- mesmo com a tampa fechada sozinha ao dirigir); o LED acompanha a caixa
--- em movimento (compensa 1 quadro com a velocidade da caixa).
+-- FASE 3.3 (esta versão): correções do teste em jogo da v5.2 — o LED
+-- acompanha a caixa de verdade (a v5.2 compensava com a velocidade da
+-- caixa, mas uma entidade ANEXADA não tem velocidade própria — a fonte
+-- certa é o veículo); o abafamento da tampa agora vale DENTRO do carro
+-- também (o DSP ignorava o lid dentro); "Passo de movimento" na página
+-- Posicionar (1/2/5/10 cm, padrão 5 cm); fontes só Pendrive e Spotify
+-- (a rádio saiu do menu e da detecção automática); a trava de input
+-- cresceu de 16 para 121 controles (pisca, rádio da cabine, interação
+-- e chute não passam mais com o menu aberto).
+--
+-- FASE 3.2: correções do teste em jogo da v5.1 — Insert volta no menu
+-- como o Backspace e Enter só seleciona no menu (ambos travados do
+-- jogo); o abafamento do porta-malas segue o ângulo AO VIVO da tampa
+-- (antes, com caçamba "aberta", o lid ficava forçado em 100% mesmo com
+-- a tampa fechada sozinha ao dirigir); o LED acompanha a caixa em
+-- movimento (compensa 1 quadro com a velocidade da caixa — NÃO
+-- funcionou: ver FASE 3.3).
 --
 -- FASE 3.1: correções do teste em jogo da v5/v0.3.0 —
 -- Tocar/Pausar separados com noção de estado, som para quando o veículo
@@ -41,7 +55,7 @@
 -- botões de álbum (só MP3). O resto é a Fase 2: criar, remover, duplicar
 -- e posicionar caixas; salvar/usar encaixe; trocar alto-falantes, médios,
 -- ovais e acabamento; LEDs (efeitos, aros, cor, intensidade, velocidade,
--- sensibilidade); fonte (pasta / Spotify / rádio), volume, pausar,
+-- sensibilidade); fonte (Pendrive / Spotify), volume, pausar,
 -- próxima/anterior, parar; vincular som; sensor de abertura; abafamento;
 -- portas e carga; diagnóstico. O que ainda é stub está marcado VISÍVEL
 -- no menu e listado no STATUS.
@@ -51,8 +65,10 @@
 -- executa run_action. vise.log só no tick (qlog enfileira).
 --
 -- DEPENDÊNCIAS (plugins/): GraveLivreRadio.asi + GraveLivreRadio.dat
--- (rádio — por enquanto; a Fase 3 só trocou o motor de MP3),
--- MuseSound3DBox.asi v0.3.2 (Spotify + MP3 na caixa). O LivreAuto.asi,
+-- (rádio — SEM USO desde a v5.3: a fonte "Rádio do carro" saiu do menu e
+-- da detecção; o .asi só alimentava o pulso do rádio. Pode ficar no
+-- plugins/ sem efeito, ou ser removido numa limpeza futura),
+-- MuseSound3DBox.asi v0.3.3 (Spotify + MP3 na caixa). O LivreAuto.asi,
 -- o GraveLivre.luau ORIGINAL e o GraveLivreMusic.asi ficam DESATIVADOS —
 -- este arquivo é o script do mod novo. Músicas MP3 em
 -- MuseSound3D-Musicas/ (dentro da pasta do mod), pastas = álbuns.
@@ -84,8 +100,9 @@ local THEME = {
 
 -- ---------------------------------------------------------------------------
 -- Trava de input (PAD::DISABLE_CONTROL_ACTION, grupos 0 e 2, todo tick com
--- o menu aberto). Lista ESTREITA (revisão 2026-12-27; v5.2 acrescenta
--- o Enter): setas, celular e Enter. Nomes confirmados no trainer do VISE
+-- o menu aberto). Lista COMPLETA (v5.3): as setas, o celular e o Enter,
+-- MAIS tudo o que as teclas do menu disparam no jogo (pisca, rádio,
+-- interagir, chute). Nomes confirmados no trainer do VISE
 -- (plugins/vise-menu/src/trainer.cpp:1707-1738, "Lock Game Input") para
 -- FRONTEND_*, GAME_MENU_* e INPUT_PHONE/INPUT_CELLPHONE_CANCEL; os
 -- INPUT_CELLPHONE_* direcionais são os nomes padrão do RAGE para navegar
@@ -93,11 +110,14 @@ local THEME = {
 -- aberto quando o menu abrir (se o nome não existir no build, o hash vira
 -- no-op inofensivo). Os hashes JOAAT são calculados no carregamento
 -- (vise.joaat); sem vise.native, a lista fica vazia e a trava desliga
--- sozinha. FORA da lista de propósito: INPUT_MOVE_* (WASD), INPUT_JUMP,
--- INPUT_SPRINT, INPUT_VEH_*, INPUT_LOOK_*, INPUT_ATTACK/AIM — o
--- personagem anda normal com o menu aberto (pedido do Juan). INPUT_ENTER
--- (tecla F — entrar/sair do veículo) continua FORA: o Enter físico é
--- INPUT_FRONTEND_ACCEPT (+ INPUT_GAME_MENU_ACCEPT), travados na v5.2.
+-- sozinha. FORA da lista de propósito: INPUT_MOVE_* (WASD — o personagem
+-- anda normal com o menu aberto, pedido do Juan), INPUT_ENTER (tecla F —
+-- entrar/sair do veículo), INPUT_VEH_EXIT, INPUT_LOOK_* e
+-- INPUT_NEXT_CAMERA (a câmera/mouse não conflita com as teclas do menu).
+-- INPUT_JUMP também fica FORA (Espaço não é tecla do menu). Custo
+-- conhecido: INPUT_SPRINT está DENTRO (o Enter físico é o botão A, que
+-- inclui correr) — com o menu aberto o Shift não corre, só anda; em
+-- compensação o Enter não dispara mais corrida nem freio de mão.
 -- ---------------------------------------------------------------------------
 local LOCK_GROUPS = { 0, 2 }
 local LOCK_CONTROLS = {
@@ -112,16 +132,75 @@ local LOCK_CONTROLS = {
     "INPUT_PHONE", "INPUT_CELLPHONE_CANCEL",
     -- Enter físico (selecionar no menu): aceitar nos dois contextos.
     "INPUT_FRONTEND_ACCEPT", "INPUT_GAME_MENU_ACCEPT",
+    -- v5.3: o resto é o que as teclas do menu disparam NO JOGO (a v5.2 só
+    -- travava os contextos de menu). Lista do trainer do VISE ("Lock Game
+    -- Input") + ações ligadas às setas (D-pad), Enter (botão A) e Backspace
+    -- (botão B) em data/control/common (build 1.0.2.1). Não há
+    -- INPUT_VEH_RADIO_WHEEL nem INPUT_VEH_INDICATOR_* no GTA VI: o pisca e
+    -- a roda do rádio são as ações do D-pad — por isso as ações sem nome
+    -- estão em LOCK_EXTRA_HASHES (abaixo), pelo hash joaat do catálogo.
+    -- Cancelar/voltar nos menus (Backspace = B = "voltar").
+    "INPUT_FRONTEND_CANCEL", "INPUT_GAME_MENU_CANCEL",
+    "INPUT_FRONTEND_X", "INPUT_FRONTEND_Y",
+    "INPUT_GAME_MENU_OPTION", "INPUT_GAME_MENU_TAB_LEFT", "INPUT_GAME_MENU_TAB_RIGHT",
+    -- D-pad: o que as setas fazem fora dos menus (pisca, rádio, contexto).
+    "INPUT_VEH_NEXT_RADIO", "INPUT_VEH_PREV_RADIO",
+    "INPUT_VEH_NEXT_RADIO_TRACK", "INPUT_VEH_PREV_RADIO_TRACK",
+    "INPUT_VEH_HEADLIGHT", "INPUT_VEH_SHUFFLE", "INPUT_VEH_ROOF",
+    "INPUT_VEH_TOGGLE_HOOK_ATTACH",
+    "INPUT_VEH_SELECT_NEXT_WEAPON", "INPUT_VEH_SELECT_PREV_WEAPON",
+    "INPUT_VEH_FLY_SELECT_NEXT_WEAPON", "INPUT_VEH_FLY_VERTICAL_FLIGHT_MODE",
+    "INPUT_VEH_GRAPPLING_HOOK",
+    "INPUT_CONTEXT", "INPUT_CONTEXT_SECONDARY", "INPUT_CONTEXT_Y",
+    "INPUT_DETONATE", "INPUT_TALK", "INPUT_TAG_TARGET", "INPUT_SWITCH_FIRING_MODE",
+    "INPUT_SWITCH_SHOULDER", "INPUT_PLAYER_MENU",
+    "INPUT_SHOP_MENU_LEFT", "INPUT_SHOP_MENU_RIGHT",
+    "INPUT_OPEN_WHEEL_MENU", "INPUT_CHARACTER_WHEEL", "INPUT_HUD_SPECIAL",
+    "INPUT_REVEAL_HUD", "INPUT_SELECT_RADAR_MODE", "INPUT_DROP_WEAPON",
+    "INPUT_CINEMATIC_CAM_EXIT", "INPUT_OPEN_PHOTO_MODE",
+    "INPUT_WEAPON_SPECIAL", "INPUT_WEAPON_SPECIAL_TWO",
+    "INPUT_SNIPER_ZOOM_IN_SECONDARY", "INPUT_TOGGLE_WEAPON_SCOPE",
+    -- Botão A (Enter): correr, freio de mão, interagir, pular no veículo.
+    "INPUT_SPRINT", "INPUT_VEH_HANDBRAKE",
+    "INPUT_CONTEXT_ACTION", "INPUT_COVER_TRANSITION", "INPUT_DYNAMIC_SCENARIO",
+    "INPUT_CONTEXT_A",
+    "INPUT_VEH_JUMP", "INPUT_VEH_TRAVERSAL", "INPUT_VEH_DROP_PROJECTILE",
+    "INPUT_VEH_PUSHBIKE_PEDAL", "INPUT_VEH_PUSHBIKE_SPRINT",
+    "INPUT_PARACHUTE_DEPLOY", "INPUT_PARACHUTE_SMOKE",
+    "INPUT_SKIP_CUTSCENE", "INPUT_SKIP_SEQUENCE",
+    -- Botão B (Backspace): soco/chute, recarregar, agachar, ações do veículo.
+    "INPUT_ATTACK", "INPUT_ATTACK2", "INPUT_AIM",
+    "INPUT_MELEE_ATTACK", "INPUT_MELEE_ATTACK_LIGHT", "INPUT_MELEE_ATTACK_HEAVY",
+    "INPUT_MELEE_ATTACK_HOLD_ON", "INPUT_MELEE_ATTACK_ALTERNATE", "INPUT_MELEE_BLOCK",
+    "INPUT_MELEE_COUNTER", "INPUT_MELEE_GRAPPLE_TURN",
+    "INPUT_RELOAD", "INPUT_VEH_RELOAD", "INPUT_VEHICLE_MELEE",
+    "INPUT_VEH_DETACH", "INPUT_VEH_SMASH_WINDOW",
+    "INPUT_DUCK", "INPUT_DIVE", "INPUT_VEH_DUCK",
+    "INPUT_VEH_CAR_BOOST", "INPUT_VEH_PUSHBIKE_JUMP",
+    "INPUT_DROP_AMMO", "INPUT_THROW_CANCEL", "INPUT_THROWABLE_ACTION",
+    "INPUT_VEH_FLY_YAW_RIGHT", "INPUT_VEH_PLANE_YAW_RIGHT",
+    -- O resto da lista do trainer (armas, roda de armas, buzina, cobertura).
+    "INPUT_SPECIAL_ABILITY", "INPUT_COVER", "INPUT_VEH_ATTACK", "INPUT_VEH_AIM",
+    "INPUT_VEH_HORN", "INPUT_VEH_PASSENGER_ATTACK", "INPUT_VEH_PASSENGER_AIM",
+    "INPUT_SELECT_WEAPON", "INPUT_SELECT_NEXT_WEAPON", "INPUT_SELECT_PREV_WEAPON",
+    "INPUT_WEAPON_WHEEL_UD", "INPUT_WEAPON_WHEEL_LR",
+    "INPUT_WEAPON_WHEEL_NEXT", "INPUT_WEAPON_WHEEL_PREV",
+    "INPUT_DRAW_WEAPON", "INPUT_FRONTEND_PAUSE", "INPUT_FRONTEND_PAUSE_ALTERNATE",
 }
+-- Ações SEM NOME no catálogo do GTA VI (só o hash): D-pad esquerdo/direito
+-- no veículo e a pé — os prováveis gatilhos do pisca e da roda do rádio.
+-- Hashes "script key" do catálogo público (controls.md): #97 (a pé, D-pad
+-- esq.), #197 (veículo, D-pad esq.), #215 (veículo, D-pad dir.), #298
+-- (carro, D-pad esq.). Um hash errado aqui é no-op, como um nome errado.
+local LOCK_EXTRA_HASHES = { 0x3A87B2D8, 0x7D7CF35A, 0x41E80497, 0x9046260A }
 local LOCK_HASHES = {}  -- preenchido no carregamento (vise.joaat)
 
 -- ---------------------------------------------------------------------------
 -- Estado (só dados; a lógica roda no tick)
 -- ---------------------------------------------------------------------------
 local FONTE_NOME = {
-    pasta = "Pasta (MP3)",
-    spotify = "Spotify na caixa",
-    radio = "Rádio do carro",
+    pasta = "Pendrive",
+    spotify = "Spotify",
 }
 local BED_MODES = { "Fechada", "Aberta", "Auto" }
 -- Os 39 modelos reais vêm do labels do v3 (página "Adicionar").
@@ -170,7 +249,7 @@ local S = {
     -- da página anterior (onde o jogador estava).
     stack = { { page = "root", hl = 1 } },
     scroll = 1,             -- primeira linha visível (rolagem da lista)
-    fonte = "pasta",        -- fonte ativa (a detecção automática só liga a rádio; Spotify/pasta por escolha no menu)
+    fonte = "pasta",        -- fonte ativa (Pendrive ou Spotify, por escolha no menu; a detecção automática saiu na v5.3)
     volume = 100,           -- 0..150 (igual ao v0.2.1 do plugin SpotifyBox)
     vol_applied = 100,      -- volume já enviado ao player/plugin (o tick alcança S.volume em passos de 10)
     playing = false,        -- tocando/pausado (estimado; o player não devolve o estado)
@@ -184,16 +263,17 @@ local S = {
     pos_dirty = false,      -- sliders de posição mexidos (o tick aplica com pin)
     bed_dirty = false,      -- (reservado; o sensor grava direto no tick)
     dim_step = 1,           -- passo de ajuste das dimensões: 1=1 cm, 2=2 cm, 3=5 cm
+    pos_step = 3,           -- passo de movimento do posicionamento: 1=1 cm, 2=2 cm, 3=5 cm, 4=10 cm (padrão 5 cm)
     pan_invert = false,     -- inverte o pan esquerda/direita (teste de lados)
-    auto_src = true,        -- detecção automática de fonte ligada
+    auto_src = true,        -- (v5.3: sem uso — a detecção automática saiu; mantido p/ não quebrar o save)
     manual_src = false,     -- o usuário escolheu a fonte no menu (desliga a detecção até reativar)
     pending_page = nil,     -- página pedida por uma ação do tick (ex.: "Montagem")
     track_text = nil,       -- último texto do player (p/ "Faixa atual")
     pending_actions = {},   -- fila de ações do menu (o tick executa)
     confirmLeft = 0,        -- janela de confirmação de exclusão (s)
-    detectTimer = 0,        -- temporizador da detecção automática (s)
+    detectTimer = 0,        -- (v5.3: sem uso — a detecção automática saiu)
     ver = "?",              -- versão do VISE (preenchida na carga)
-    last_action = "MuseSound3D v5.2 — Fase 3.2. Escolha uma seção.",
+    last_action = "MuseSound3D v5.3 — Fase 3.3. Escolha uma seção.",
     ui_available = false,
     hud_seen = false,
     hud_window_failed = false,  -- janela no on_hud deu erro (testar no PC)
@@ -244,8 +324,13 @@ end
 -- ---------------------------------------------------------------------------
 local function load_saved()
     local v = storage_get("ms3d_fonte")
-    if type(v) == "string" and FONTE_NOME[v] then
-        S.fonte = v
+    if type(v) == "string" then
+        if v == "radio" then
+            v = "spotify"  -- migração v5.3: a rádio saiu do menu
+        end
+        if FONTE_NOME[v] then
+            S.fonte = v
+        end
     end
     local vol = storage_get("ms3d_volume")
     if type(vol) == "number" then
@@ -313,6 +398,9 @@ do
             local t = {}
             for _, name in ipairs(LOCK_CONTROLS) do
                 t[#t + 1] = vise.joaat(name)
+            end
+            for _, h in ipairs(LOCK_EXTRA_HASHES) do
+                t[#t + 1] = h
             end
             return t
         end)
@@ -796,7 +884,13 @@ local function renderLED(o,dt,budget)
  local rgb,level=lightValues(o,dt)
  if level<.015 then return end
  local evx,evy,evz=0,0,0
- local okv,vx,vy,vz=pcall(call,"ENTITY::GET_ENTITY_VELOCITY","h->v3",o.h)
+ local okv,vx,vy,vz=false,nil,nil,nil
+ if o.car then
+  okv,vx,vy,vz=pcall(call,"ENTITY::GET_ENTITY_VELOCITY","h->v3",o.car)
+ end
+ if not (okv and type(vx)=="number" and type(vy)=="number" and type(vz)=="number") then
+  okv,vx,vy,vz=pcall(call,"ENTITY::GET_ENTITY_VELOCITY","h->v3",o.h)
+ end
  if okv and type(vx)=="number" and type(vy)=="number" and type(vz)=="number" then
   local step=math.min(dt or 0,.05)
   evx,evy,evz=vx*step,vy*step,vz*step
@@ -1815,34 +1909,19 @@ function ACT.src_set_spotify()
     S.fonte = "spotify"
     S.manual_src = true
     spatial()
-    say("Fonte | Spotify na caixa")
-    save_later()
-end
-
-function ACT.src_set_radio()
-    local car = currentRide()
-    if not car then
-        say("Entre no carro da radio primeiro")
-        return
-    end
-    musicStop()
-    radioCar = car
-    radioHash = call("ENTITY::GET_ENTITY_MODEL", "h->u64", car)
-    S.fonte = "radio"
-    S.manual_src = true
-    say("Fonte | Radio do carro. Sintonize no jogo.")
+    say("Fonte | Spotify")
     save_later()
 end
 
 function ACT.src_status()
     if spotifyBox then
-        say(string.format("Spotify na caixa | %s %d%% | %.1f m",
+        say(string.format("Spotify | %s %d%% | %.1f m",
             musicLast.inside == 1 and "Cabine" or "Exterior",
             musicLast.lid or 100, (musicLast.distance or 0) / 100))
     elseif radioCar then
         say(radioStatus())
     else
-        say("Pasta | " .. (age < .18 and "Player conectado" or "Sem reproducao"))
+        say("Pendrive | " .. (age < .18 and "Player conectado" or "Sem reproducao"))
     end
 end
 
@@ -1881,7 +1960,7 @@ function ACT.media_cmd(kind)
     elseif kind == "pause" then
         S.playing = false
     end
-    say(kind == "play" and "Pasta | Tocar" or kind == "pause" and "Pasta | Pausar" or kind == "prev" and "Pasta | Faixa anterior" or "Pasta | Proxima faixa")
+    say(kind == "play" and "Pendrive | Tocar" or kind == "pause" and "Pendrive | Pausar" or kind == "prev" and "Pendrive | Faixa anterior" or "Pendrive | Proxima faixa")
 end
 
 function ACT.stop_source()
@@ -2328,7 +2407,7 @@ function ACT.door_action_entry(door, mode)
 end
 
 function ACT.diag_system()
-    say(string.format("MuseSound3D v4 | VISE %s | natives %s | %d/12 caixas | Fonte: %s | Vol %d%%",
+    say(string.format("MuseSound3D v5.3 | VISE %s | natives %s | %d/12 caixas | Fonte: %s | Vol %d%%",
         S.ver or "?", S.native_ok and "ok" or "off", #boxes, FONTE_NOME[S.fonte], S.volume))
 end
 
@@ -2336,9 +2415,9 @@ function ACT.diag_version()
     if spotifyBox then
         ACT.src_status()
     elseif radioCar then
-        say("MuseSound3D v4 | " .. radioStatus())
+        say("MuseSound3D v5.3 | " .. radioStatus())
     else
-        say(string.format("MuseSound3D v4 | %d/12 caixas | %s",
+        say(string.format("MuseSound3D v5.3 | %d/12 caixas | %s",
             #boxes, age < .3 and ("Graves " .. math.floor(peak * 100) .. "%") or "Audio inativo"))
     end
 end
@@ -2357,37 +2436,18 @@ function ACT.sensor_status_action()
 end
 
 -- --- detecção automática de fonte ----------------------------------------------
--- Prioridade (plano): Spotify tocando -> Spotify; senão rádio ligada -> rádio;
--- senão pasta tocando -> pasta; senão nenhuma. Limite honesto do Luau: o
--- plugin não emite "Spotify está tocando" e o player de pasta só toca quando
--- o .luau manda — então o que dá para detectar SOZINHO é a RÁDIO ligada.
--- Spotify e pasta continuam por escolha manual no menu (que desliga a
--- detecção até o usuário reativar "Detecção automática"). Tocar uma faixa da
--- pasta pelo menu JÁ é a seleção (não precisa detectar).
+-- v5.3: REMOVIDA. A única coisa que a detecção detectava SOZINHA era a
+-- rádio ligada (o plugin não emite "Spotify está tocando" e o player de
+-- pasta só toca quando o .luau manda) — e o Juan tirou a rádio do menu
+-- (ela faz a mesma função que o Spotify). Manter a detecção faria o jogo
+-- trocar sozinho para uma fonte sem opção no menu, com um nome de status
+-- que não existe mais. A função fica como no-op (o tick ainda a chama);
+-- S.auto_src/S.manual_src continuam no estado (inofensivos) e a linha
+-- "Detecção automática de fonte" saiu do menu. Spotify e Pendrive são
+-- escolha manual no menu; tocar uma faixa da pasta pelo menu JÁ é a
+-- seleção (não precisa detectar).
 function ACT.auto_detect(dt)
-    if not S.auto_src or S.manual_src then
-        return
-    end
-    S.detectTimer = S.detectTimer - dt
-    if S.detectTimer > 0 then
-        return
-    end
-    S.detectTimer = 1.0
-    if musicCar or radioCar or spotifyBox then
-        return
-    end
-    local car = currentRide()
-    if not car then
-        return
-    end
-    local ok, on = pcall(call, "AUDIO::_GET_ENTITY_RADIO_IS_ON", "h,b->b", car, false)
-    if ok and on then
-        radioCar = car
-        radioHash = call("ENTITY::GET_ENTITY_MODEL", "h->u64", car)
-        resetSignal()
-        S.fonte = "radio"
-        say("Fonte automatica: Radio do carro")
-    end
+    return
 end
 
 -- --- despachante (roda no tick) --------------------------------------------------
@@ -2461,8 +2521,6 @@ function ACT.run_action(e)
             ACT.src_set_pasta()
         elseif id == "src_spotify" then
             ACT.src_set_spotify()
-        elseif id == "src_radio" then
-            ACT.src_set_radio()
         elseif id == "src_status" then
             ACT.src_status()
         elseif id == "track_now" then
@@ -2757,11 +2815,16 @@ local function rows_for_page(page)
         }
     end
     if page == "pos" then
+        -- v5.3: passo de movimento escolhido no menu (antes, 10 cm fixo).
+        -- O passo é lido de S.pos_step a cada montagem da página (as linhas
+        -- são montadas a cada tick), então muda na hora. Padrão 5 cm.
+        local step = ({ 0.01, 0.02, 0.05, 0.1 })[S.pos_step or 3]
         return {
             back_row(),
-            { id = "pos_x", label = "Posição X", kind = "slider_f", field = "pos_x", min = -5, max = 5, step = 0.1 },
-            { id = "pos_y", label = "Posição Y", kind = "slider_f", field = "pos_y", min = -5, max = 5, step = 0.1 },
-            { id = "pos_z", label = "Posição Z", kind = "slider_f", field = "pos_z", min = -5, max = 5, step = 0.1 },
+            { id = "pos_x", label = "Posição X", kind = "slider_f", field = "pos_x", min = -5, max = 5, step = step },
+            { id = "pos_y", label = "Posição Y", kind = "slider_f", field = "pos_y", min = -5, max = 5, step = step },
+            { id = "pos_z", label = "Posição Z", kind = "slider_f", field = "pos_z", min = -5, max = 5, step = step },
+            { id = "pos_step", label = "Passo de movimento", kind = "choice", options = { "1 cm", "2 cm", "5 cm", "10 cm" }, field = "pos_step" },
             { id = "rot", label = "Rotação", kind = "slider_i", field = "rot", min = 0, max = 359, step = 5 },
             { id = "rx", label = "Inclinar X", kind = "slider_i", field = "rx", min = -180, max = 180, step = 5 },
             { id = "ry", label = "Inclinar Y", kind = "slider_i", field = "ry", min = -180, max = 180, step = 5 },
@@ -2911,16 +2974,14 @@ local function rows_for_page(page)
             { id = "track_now", label = "Faixa atual", kind = "action" },
             { id = "refresh_list", label = "Atualizar lista de músicas", kind = "action" },
             { id = "src_status", label = "Ver fonte e sinal", kind = "action" },
-            { id = "auto_src", label = "Detecção automática de fonte", kind = "toggle", field = "auto_src" },
             { id = "pan_invert", label = "Inverter lados (som)", kind = "toggle", field = "pan_invert" },
         }
     end
     if page == "fonte" then
         return {
             back_row(),
-            { id = "src_pasta", label = "Músicas da pasta (Pendrive)", kind = "action" },
-            { id = "src_spotify", label = "Spotify na caixa", kind = "action" },
-            { id = "src_radio", label = "Rádio do carro", kind = "action" },
+            { id = "src_pasta", label = "Pendrive", kind = "action" },
+            { id = "src_spotify", label = "Spotify", kind = "action" },
         }
     end
     if page == "aveic" then
@@ -3046,7 +3107,7 @@ local function do_action(id, row)
         set_led_tint = { tint = row.tint },
         led_bright_minus = { dir = -1 }, led_bright_plus = { dir = 1 },
         led_speed = {}, gain_cycle = {},
-        src_pasta = {}, src_spotify = {}, src_radio = {}, src_status = {},
+        src_pasta = {}, src_spotify = {}, src_status = {},
         track_now = {}, refresh_list = {},
         play = {}, pause = {}, prev = {}, next = {}, album_prev = {}, album_next = {}, stop = {},
         link = {}, sensor_set = { kind = row.skind }, abafamento = {}, sensor_status = {},
@@ -3345,7 +3406,7 @@ local function draw_menu_window()
         local sb = ACT.selected_box()
         vise.ui.text("Caixas: " .. #boxes .. "/12"
             .. (sb and ("  |  #" .. selected .. " " .. labels[sb.id] .. " / " .. profiles[sb.voice + 1]) or ""))
-        vise.ui.text(S.lock_active and "Input do jogo: setas travadas | WASD livre"
+        vise.ui.text(S.lock_active and "Input do jogo: setas/Enter/Backspace travados | WASD livre"
             or "Input do jogo: solto (trava off)")
         -- Na raiz, mostra a descrição da seção destacada (painel original).
         if cur_page() == "root" then
@@ -3446,7 +3507,7 @@ end
 vise.on_tick(function(dt)
     if not S.tick_logged then
         S.tick_logged = true
-        log_now("tick rodando (MuseSound3D v5.2 — Fase 3.2)")
+        log_now("tick rodando (MuseSound3D v5.3 — Fase 3.3)")
         if S.hud_seen then
             log_now("on_hud rodando (overlay vivo)")
         end
@@ -3474,7 +3535,7 @@ vise.on_tick(function(dt)
             S.scroll = 1
             log_now("menu ABERTO (F4)")
             if S.native_ok then
-                log_now("trava de input ligada (setas + Enter no menu, WASD livre)")
+                log_now("trava de input ligada (setas + Enter + Backspace no menu, WASD livre)")
             else
                 log_now("SEM trava de input (natives off) — setas/Enter chegam no jogo")
             end
@@ -3586,4 +3647,4 @@ vise.on_unload(function(reason)
     log_now("descarregado (" .. tostring(reason) .. ")")
 end)
 
-log_now("MuseSound3D v5.2 carregado — Fase 3.2 (Insert/Enter, porta-malas, LED) — aperte F4 no jogo")
+log_now("MuseSound3D v5.3 carregado — Fase 3.3 (LED, tampa dentro/fora, passo de movimento, Pendrive/Spotify, trava completa) — aperte F4 no jogo")

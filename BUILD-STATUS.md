@@ -8,13 +8,57 @@
 **a v0.3.0 mudou o protocolo para `ms3d:*`** (ver seção v0.3.0 abaixo)
 — `.asi` v0.3.0 só funciona com o `.luau` v5, e vice-versa.
 
-**Status: v0.3.2 source complete, NOT built, NOT tested in-game. Do not
+**Status: v0.3.3 source complete, NOT built, NOT tested in-game. Do not
 install this on Juan's PC yet — the Windows build + offline test
-(README-BUILD.md §2–3) must pass first. A v0.3.2 supersede a v0.3.1:
-subir o zip v0.3.2, não o v0.3.1.**
+(README-BUILD.md §2–3) must pass first. A v0.3.3 supersede a v0.3.2:
+subir o zip v0.3.3, não o v0.3.2.**
 **v0.1.1 was built via GitHub Actions and tested in-game by Juan
 (2026-12-27): Spotify plays from the box in the truck bed, no stutter,
 good quality ("ficou otimo"). The v0.2–v0.2.3 changes below are untested.**
+
+## v0.3.3 (2026-12-28) — Fase 3.3
+
+**Motivo:** o Juan testou o plugin v0.3.2 + `.luau` v5.2 no jogo (log
+`vise-9d3a32b8.log` + 2 vídeos) e achou 5 problemas novos → plugin
+**0.3.3** + `.luau` **v5.3** (3.650 linhas). Protocolo `ms3d:*`
+inalterado. Log: `MuseSound3DBox v0.3.3 start`. Artefato:
+`MuseSound3DBox-v0.3.3-windows-x64`. Verificado nesta VM: `.luau`
+`luau-compile 0.751 --only-parse` OK, validador VISE com os mesmos 3
+erros pré-existentes de model-hash e 0 warnings, C++ 10/10, smoke test
+MP3/DSP **72/72** (2 checks novos do lid dentro/fora).
+
+- **(a) LED não acompanha a caixa — RETRY (só .luau):** a v0.3.2 somava
+  a velocidade da CAIXA × dt, mas uma entidade ANEXADA não tem
+  velocidade própria (a física não a simula) — a leitura devolvia ~0 e
+  a compensação era zero. Agora a velocidade vem do VEÍCULO (`o.car`),
+  com fallback para a caixa.
+- **(b) Abafamento da tampa dentro vs fora (plugin):** o DSP ignorava o
+  `lid` quando `inside == 1` (cutoff 20000, dry 1.0, point 0.0). Agora o
+  lid interpola dentro também: fechado 1500 Hz / dry 0.5 / point 0.3,
+  aberto 20000 Hz / 1.0 / 0.0. Fora não muda.
+- **(c) Passo de movimento (só .luau):** "Passo de movimento" na página
+  Posicionar (1/2/5/10 cm, padrão 5 cm), aplicado aos sliders pos_x/y/z.
+- **(d) Fonte dos graves (só .luau):** "Rádio do carro" removida;
+  "Pendrive" e "Spotify" renomeadas. A detecção automática saiu junto
+  (só detectava a rádio); save antigo com fonte "radio" migra para
+  "spotify". GraveLivreRadio.asi/.dat fica sem uso (nada apagado).
+- **(e) Trava de input (só .luau):** 16 → **121 controles** (117
+  nomeados + 4 hashes do D-pad sem nome): lista do trainer do VISE +
+  ações das setas/Enter/Backspace. WASD, F e câmera continuam livres.
+  Custo: Shift não corre com o menu aberto. Insert não mexido.
+- **Menor:** init do plugin agora diz "use o .luau v5.3".
+
+### How to test v0.3.3 (on Juan's PC, after a green Actions build)
+
+Install `.asi` + `.ini` in `plugins/`, `.luau` v5.3 in `scripts/`
+(replace BOTH). Log must start `MuseSound3DBox v0.3.3 start`. Testar:
+(1) LED ligado, som tocando, dirigir — o LED acompanha a caixa;
+(2) tampa abrir/fechar — o abafamento muda DENTRO e FORA do carro;
+(3) Posicionar > "Passo de movimento" (1/2/5/10 cm) — cada aperto de
+seta move o passo escolhido; (4) Fonte dos graves: só "Pendrive" e
+"Spotify", sem rádio e sem detecção automática; (5) menu aberto (F4):
+setas não ligam pisca nem rádio da cabine, Enter não interage,
+Backspace não chuta; WASD anda normal; F entra/sai do veículo.
 
 ## v0.3.2 (2026-12-28) — Fase 3.2
 

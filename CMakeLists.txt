@@ -9,7 +9,7 @@
 # of which exists on the Linux research VM. Do NOT try to cross-compile it
 # there; see BUILD-STATUS.md.
 cmake_minimum_required(VERSION 3.24)
-project(MuseSound3DBox VERSION 0.3.2 LANGUAGES CXX)
+project(MuseSound3DBox VERSION 0.3.3 LANGUAGES CXX)
 
 if(NOT WIN32)
   message(FATAL_ERROR "MuseSound3DBox builds on Windows x64 only (VS2022 + Windows SDK + VISE SDK). See README-BUILD.md.")
