@@ -66,14 +66,14 @@ dumpbin /exports .\build\Release\MuseSound3DBox.asi
 ```
 
 The host runs the plugin without GTA VI: `vise_plugin_init` should log
-`MuseSound3DBox v0.1.0 inicializado`, subscribe `glmusic:car`,
-start the audio thread, and shut down cleanly. The capture thread will
+`MuseSound3DBox v0.3.1 start`, subscribe `ms3d:car` / `ms3d:cmd` /
+`ms3d:spotify_cmd`, start the audio thread, and shut down cleanly. The capture thread will
 log `Spotify is not running; waiting` if Spotify is closed — that is
 normal offline. If the host reports an ABI mismatch, the VISE SDK version
 does not match the header this code was written against (ABI 1.10 in
 `vise/sdk/include/vise.h`); use the matching SDK release.
 
-## 4. Validate the .luau v3 draft (before copying it to the game)
+## 4. Validate the .luau v5.1 (before copying it to the game)
 
 From the VISE repo checkout (or wherever `validate-luau-scripts.py` lives):
 
@@ -81,7 +81,7 @@ From the VISE repo checkout (or wherever `validate-luau-scripts.py` lives):
 python .\vise\scripts\validate-luau-scripts.py .\MuseSound3D.luau --check
 ```
 
-Expected: the same 3 pre-existing model-hash errors as the v2 file
+Expected: the same 3 pre-existing model-hash errors as the v4 file
 (`0x96E180FBD7265F71` van hash, `0x81BDC927EE9C8D03`) and **no new errors**.
 The validator checks native names/hashes only — it does **not** check
 Luau syntax. If you have `luau-analyze` on Windows, run it too; otherwise
@@ -93,16 +93,16 @@ the first load in VISE is the syntax check (watch `vise.log`).
 plugins\
   MuseSound3DBox.asi
   MuseSound3DBox.ini
-  vi_radio.asi.off          <- rename the existing vi_radio.asi (rollback: rename back)
+  (remover GraveLivreMusic.asi, se estiver lá — o motor MP3 é interno)
 scripts\
-  MuseSound3D.luau
+  MuseSound3D.luau          <- v5.1
+MuseSound3D-Musicas\        <- criar ao lado da pasta do jogo, com MP3s (pastas = álbuns)
 ```
 
-Then follow the test plan in `../PLAN.md` §4 (backup first, Spotify
-desktop playing, box in the truck bed, Fonte 114 cycled to
-"Spotify na caixa", tests inside / outside at 2–3 m / 10 m / 35 m,
-rollback in §4 test 4). Send back `plugins\MuseSound3DBox.log`
-and `vise.log`.
+Then follow the test plan in `BUILD-STATUS.md` (seção v0.3.1):
+backup first, Spotify desktop playing, box in the truck bed, menu F4 >
+fonte Pasta ou Spotify, tests inside / outside at 2–3 m / 10 m / 35 m.
+Send back `plugins\MuseSound3DBox.log` and `vise.log`.
 
 ## 6. Licences / credits
 
@@ -115,6 +115,10 @@ This plugin is a derivative work and must be distributed under
 - TheBigRadVIo-Mod (SixEyedVixen, GPL-3.0) — `SpatialMix.h`,
   `SpatialProcessor.h`.
 - VISE SDK — plugin skeleton / event bus.
-- GraveLivre / Livre Auto (JuninOverdrive) — **not** modified; this
-  plugin only interoperates with its public event names
-  (`glmusic:car` / `glmusic:beat` / `glmusic:status`).
+- minimp3 (lieff, CC0 / public domain) — streaming MP3 decoder
+  (`src/mp3/minimp3.h`, vendored, unmodified).
+- GraveLivre / Livre Auto (JuninOverdrive) — **not** modified; the
+  `.luau` v5.1 no longer uses `GraveLivreMusic.asi` (own MP3 engine) and
+  the plugin no longer speaks the `glmusic:*` protocol. The only
+  remaining dependency on the old mod is `GraveLivreRadio.asi` + `.dat`,
+  used by the `.luau` alone for the radio bass pulse.

@@ -3,15 +3,146 @@
 **Renomeado 2026-12-28 (Juan): o plugin agora se chama MuseSound3DBox**
 (antes GraveLivreSpotifyBox). Arquivos renomeados: `MuseSound3DBox.asi`,
 `.ini`, `.log`, `.mixer`, `.diag`. O nome do repositório no GitHub
-(Pacco-stack/MuseSound3D) NÃO mudou — só o plugin. O protocolo
-com o `.luau` não mudou (`glmusic:car`, `glspotify:cmd`, `glmusic:beat`).
+(Pacco-stack/MuseSound3D) NÃO mudou — só o plugin. O protocolo com o
+`.luau` era `glmusic:car`, `glspotify:cmd`, `glmusic:beat` até a v0.2.3;
+**a v0.3.0 mudou o protocolo para `ms3d:*`** (ver seção v0.3.0 abaixo)
+— `.asi` v0.3.0 só funciona com o `.luau` v5, e vice-versa.
 
-**Status: v0.2.3 source complete, NOT built, NOT tested in-game. Do not
+**Status: v0.3.1 source complete, NOT built, NOT tested in-game. Do not
 install this on Juan's PC yet — the Windows build + offline test
-(README-BUILD.md §2–3) must pass first.**
+(README-BUILD.md §2–3) must pass first. A v0.3.1 supersede a v0.3.0:
+subir o zip v0.3.1, não o v0.3.0.**
 **v0.1.1 was built via GitHub Actions and tested in-game by Juan
 (2026-12-27): Spotify plays from the box in the truck bed, no stutter,
-good quality ("ficou otimo"). The v0.2 changes below are untested.**
+good quality ("ficou otimo"). The v0.2–v0.2.3 changes below are untested.**
+
+## v0.3.1 (2026-12-28) — correções do teste em jogo, Fase 3.1
+
+**Motivo:** o Juan testou o `.luau` v4 + plugin v0.2.3 no jogo (log
+`vise-1caf3280.log`) e achou 6 problemas; as correções vão sobre o
+código atual (v0.3.0/v5) → plugin **0.3.1** + `.luau` **v5.1** (3.553
+linhas). Protocolo `ms3d:*` inalterado (estendido: `ms3d:spotify_cmd`
+aceita `play`/`pause` absolutos). Log: `MuseSound3DBox v0.3.1 start`.
+Artefato: `MuseSound3DBox-v0.3.1-windows-x64`.
+
+- **(1) Primeiro início mudo:** `duck()` agora roda assim que o PID do
+  Spotify é achado, antes do `open_loopback()` (antes só depois da
+  ativação — o Spotify tocava no desktop e a caixa ficava muda). Status
+  `audio=` e underruns agora usam `seconds_since_audio() < 2 s` (antes
+  o flag pegajoso `has_audio()` — os underruns=251 do log eram o
+  Spotify pausado contando ~50/s).
+- **(2) Tocar/Pausar com estado:** menu Áudio tem **Tocar** e **Pausar**
+  separados (não mais o toggle "Tocar ou pausar"); o plugin só envia a
+  tecla de mídia quando o estado real difere do desejado (RMS da
+  captura), debounce 1 s; MP3 ganhou `pause()` absoluto; pausado, o
+  plugin descarta o ring e escreve silêncio.
+- **(3) Som voltava sozinho:** o timeout do `ms3d:car` não limpa mais o
+  pause (`deactivate(..., false)`); só `play` explícito ou `stop` limpa.
+- **(4) Veículo deletado/explodido:** o tick do `.luau` valida `musicCar`
+  todo frame (`DOES_ENTITY_EXIST` + `IS_ENTITY_DEAD`): carro sumiu ou
+  morreu → `ms3d:cmd stop`, pausa o Spotify, limpa `musicCar`, `say()`.
+- **(5) Som baixo:** `target_rms` 0.09 → **0.20** (o leveller prendia no
+  clamp 0.55 p/ música masterizada) e `current_gain()` agora é
+  `sqrt(gl²+gr²)` (o `ganho=` do status era a média das orelhas e lia
+  baixo com pan ≠ 0). Lei de ganho e pan inalteradas.
+- **(6) Dica "F4 abre o menu":** some após ~10 s (600 quadros do on_hud).
+- **(7–8) Motor MP3 (achados do smoke test):** o decoder perdia ~2-3
+  frames por refill — frame parcial entregue ao minimp3 zera o estado
+  dele (perde o bit reservoir); fix: guard `avail < 2048` em
+  `src/mp3/decoder.cpp`. E o `fill()` nunca notificava a thread de
+  decode — a caixa tocava ~2 s e ficava muda; fix: `cv_.notify_all()`
+  em `src/mp3/player.cpp`.
+- **Verificação (VM, sem Windows):** C++ `g++ -fsyntax-only` 10/10;
+  `.luau` v5.1 `luau-compile --only-parse` OK, validador VISE só os 3
+  erros pré-existentes; smoke test MP3/DSP recriado
+  (`musesound3d/phase3/smoke/`): **70 pass, 0 fail**. Build MSVC e
+  teste em jogo: NÃO verificados (Juan).
+
+### How to test v0.3.1 (on Juan's PC, after a green Actions build)
+
+Instalar como a v0.3.0 (`.asi` + `.ini` em `plugins/`, `.luau` v5.1 em
+`scripts/` — trocar os DOIS; remover `GraveLivreMusic.asi`; pasta
+`MuseSound3D-Musicas/` com MP3s). No log, confirmar `MuseSound3DBox
+v0.3.1 start`. Testar, além do 3.4: som já sai da caixa na primeira
+ativação; Tocar/Pausar separados funcionam (despausa de verdade);
+depois de Pausar o som não volta sozinho; deletar/explodir o veículo
+para o som; volume percebido mais alto; dica some em ~10 s; faixa
+longa de MP3 toca inteira, sem cortar o fim nem ficar muda após 2 s.
+
+## v0.3.0 (2026-12-28) — motor MP3 próprio, Fase 3 (remove GraveLivreMusic.asi)
+
+**Motivo:** Juan não quer mais usar nada do GraveLivre. O `.luau` v5
+migra a fonte Pasta para um motor MP3 interno do plugin (minimp3,
+streaming, pastas = álbuns), e o protocolo vira `ms3d:*`. O
+`GraveLivreMusic.asi` sai de `plugins/` — se ficar, toca por cima do
+motor novo. A única dependência restante do mod antigo é o
+`GraveLivreRadio.asi` + `.dat` (só o `.luau` usa, para o pulso do grave
+no modo Rádio).
+
+### What changed
+
+- **`src/mp3/` (novo):** `minimp3.h` (vendored, oficial, CC0),
+  `decoder.h/.cpp` (IDecoder + Mp3Decoder, streaming 16 KB, ID3v2 skip,
+  pula quadros corrompidos), `library.h/.cpp` (scan de
+  `MuseSound3D-Musicas/`, pastas = álbuns, ordem alfabética, rescan),
+  `player.h/.cpp` (play/pause/next/prev/stop/volume, thread de decode
+  com decode-ahead de 2 s, resampler linear 44.1→48 kHz, gapless,
+  pula faixa ilegível sozinho).
+- **`src/plugin.cpp` (reescrito):** uma fonte ativa por vez (Spotify XOR
+  MP3), mesmo ring/DSP/beat/audio thread para as duas; eventos novos
+  `ms3d:car` (só espacial + campo `source`), `ms3d:cmd` (ações nomeadas
+  play/pause/next/prev/stop/vol+/vol-/album_next/album_prev/rescan/track),
+  `ms3d:beat`, `ms3d:status` (troca de faixa), `ms3d:spotify_cmd` (teclas
+  de mídia, ex-`glspotify:cmd`). MP3 não auto-toca no `ms3d:car` —
+  espera o `ms3d:cmd` "play" (igual ao player antigo). Troca de fonte
+  drena o ring. Volume compartilhado 0–1.5.
+- **`src/common.h`:** `cmd` removido de CarParams/CarState; comentários
+  `glmusic` → `ms3d`. **`src/dsp.h`:** inclui `<cmath>` (usava `std::exp`
+  sem incluir — compilava no MSVC só por include transitivo).
+- **`src/log.cpp`, `CMakeLists.txt`, workflow:** versão 0.3.0
+  (cabeçalho do log `MuseSound3DBox v0.3.0 start`, artefato
+  `MuseSound3DBox-v0.3.0-windows-x64`, `.luau` v5).
+- **`MuseSound3D.luau` v5 (3.503 linhas):** gerado por
+  `musesound3d/phase3/build-v5.py` a partir de `phase3/parts/`; fonte
+  Pasta fala `ms3d:*`; "Atualizar lista" manda rescan de verdade (era
+  stub); linhas de álbum anterior/próximo; sem dependência de
+  `GraveLivreMusic.asi`.
+- **Correção de build carregada (v0.2.3, aplicada 2026-12-28):**
+  `src/output.cpp:30` fazia `device_name_ = caps.szPname;` — com
+  UNICODE, `szPname` é `WCHAR[32]` e não compila em `std::string`
+  (foi o erro que quebrou o build do usuário no GitHub). Corrigido
+  com `WideCharToMultiByte(CP_UTF8, ...)` + `device_name_ = narrow;`.
+  Reproduzido no stub de sintaxe Linux: o código antigo falha com
+  `no match for 'operator=' (std::string, WCHAR[32])` e o corrigido
+  passa.
+
+### Verificação feita nesta VM (sem toolchain Windows)
+
+- **Smoke test C++ do motor MP3: 37/37 checks OK** (`g++ -std=c++20`,
+  MP3s gerados com ffmpeg: 44.1 kHz estéreo, 48 kHz estéreo, 44.1 kHz
+  mono, arquivo corrompido, arquivo na raiz): decode real com RMS > 0,
+  resample 44.1→48 kHz, mono com L==R, avanço gapless, pulo automático
+  da faixa corrompida, pause/resume, next/prev, rescan, stop.
+- **Sintaxe C++ (Linux, stubs Win32/WinMM + `vise.hpp` real): 10/10
+  arquivos OK** (`plugin.cpp`, `log.cpp`, `config.cpp`, `output.cpp`,
+  `dsp.cpp`, `beat.cpp`, `ring.cpp`, `mp3/*`). `capture.cpp` NÃO foi
+  verificado (precisa dos stubs COM/WASAPI; não foi alterado na Fase 3
+  e estava verde na v0.2.3).
+- **`.luau` v5:** `luau-compile --only-parse` OK; validador VISE:
+  **3 errors, 0 warnings** — os mesmos 3 erros pré-existentes de hash
+  de modelo da v4.
+- **NÃO verificado:** o build real no MSVC/GitHub Actions e o teste
+  em jogo (Fase 3.4, trabalho do Juan no PC dele).
+
+### How to test v0.3.0 (on Juan's PC, after a green Actions build)
+
+Jogo **fechado**: copiar `MuseSound3DBox.asi` + `.ini` para `plugins/`,
+`MuseSound3D.luau` v5 para `scripts/`, **remover `GraveLivreMusic.asi`
+de `plugins/`**, criar `MuseSound3D-Musicas/` com MP3s (pastas =
+álbuns). No log, confirmar `MuseSound3DBox v0.3.0 start`. Testar:
+fonte Pasta toca da caixa; next/prev; troca de álbum; "Atualizar
+lista" depois de adicionar MP3; volume -/+; fonte Spotify continua
+funcionando como antes; rádio continua com o pulso do grave.
 
 ## v0.2.3 (2026-12-27) — volume zerado do Spotify + dispositivo de saída no log
 

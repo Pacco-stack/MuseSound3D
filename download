@@ -1,0 +1,7 @@
+# Arquivos de build / temporários — não vão para o GitHub
+build/
+*.asi
+*.log
+*.mixer
+.vs/
+out/

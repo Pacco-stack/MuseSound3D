@@ -21,10 +21,10 @@
    file"** (ou **Add file > Upload files**).
 2. Selecione **todos** os arquivos e pastas desta pasta
    (`github-repo/`), **incluindo a pasta oculta `.github/`**:
-   - `src/`, `CMakeLists.txt`, `MuseSound3DBox.ini`,
-     `GraveLivre-v3-draft.luau`, `README.md`, `LICENSE`, `.gitignore`,
+   - `src/` (incluindo `src/mp3/`), `CMakeLists.txt`, `MuseSound3DBox.ini`,
+     `MuseSound3D.luau`, `README.md`, `LICENSE`, `.gitignore`,
      `README-BUILD.md`, `BUILD-STATUS.md`, `GITHUB-SETUP.md` (este
-     arquivo), `.github/workflows/build-windows.yml`
+     arquivo), `VISE-SDK.md`, `.github/workflows/build-windows.yml`
    - ⚠️ Se o upload pelo site não mostrar a pasta `.github`, envie os
      arquivos dela separadamente: **Add file > Create new file**, digite
      `.github/workflows/build-windows.yml` como nome e cole o conteúdo
@@ -32,7 +32,7 @@
 3. Clique em **Commit changes**.
 
 > Alternativa (se você usa git): `git clone` o repositório vazio,
-> copie os arquivos para dentro, `git add .`, `git commit -m "v0.1.0"`,
+> copie os arquivos para dentro, `git add .`, `git commit -m "v0.3.1"`,
 > `git push`. O resultado é o mesmo.
 
 ## 3. Rodar o build
@@ -50,25 +50,26 @@
 ## 4. Baixar o .asi
 
 1. Na execução verde, role até o fim da página: em **Artifacts** vai
-   estar **MuseSound3DBox-v0.2.3-windows-x64**.
+   estar **MuseSound3DBox-v0.3.1-windows-x64**.
 2. Clique para baixar o `.zip` e extraia. Dentro tem:
    - `MuseSound3DBox.asi`
    - `MuseSound3DBox.ini`
-   - `GraveLivre-v3-draft.luau` (renomear para `GraveLivre.luau` ao instalar)
+   - `MuseSound3D.luau` (v5.1)
    - `README-BUILD.md`, `BUILD-STATUS.md`
 
 ## 5. Instalar para testar (jogo fechado)
 
-Detalhes em `README-BUILD.md` §5. Resumo:
+Detalhes em `README-BUILD.md` §5 e `BUILD-STATUS.md` (seção v0.3.1). Resumo:
 
-1. Backup: copie `scripts\GraveLivre.luau` e `plugins\vi_radio.asi`
-   para uma pasta `backup-2026-12-26\`.
-2. Renomeie `plugins\vi_radio.asi` → `vi_radio.asi.off`
-   (senão o Spotify toca duas vezes: cabine + caixa).
-3. Copie o `.asi` + `.ini` para `plugins\` e o `.luau` v3
-   (renomeado) para `scripts\`.
-4. Spotify desktop aberto e tocando. Jogo aberto, caixa na caçamba,
-   Fonte **114** até "Spotify na caixa".
+1. Copie o `.asi` + `.ini` para `plugins\` e o `MuseSound3D.luau` v5.1
+   para `scripts\` (substituindo o v4, se estiver lá).
+2. **Remova o `GraveLivreMusic.asi` de `plugins\`** — o motor MP3
+   agora é interno; se ele ficar, os dois tocam por cima um do outro.
+3. Crie a pasta `MuseSound3D-Musicas\` ao lado da pasta do jogo e
+   coloque MP3s dentro (pastas = álbuns).
+4. Spotify desktop aberto e tocando (para testar a fonte Spotify).
+   Jogo aberto, caixa na caçamba, menu **F4** > fonte **Pasta** ou
+   **Spotify**.
 5. Depois do teste, mande `plugins\MuseSound3DBox.log` e
    `vise.log` para o Muse.
 

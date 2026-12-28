@@ -1,4 +1,4 @@
--- MuseSound3D.luau — v4 (Fase 2 + painel original adaptado)
+-- MuseSound3D.luau — v5.1 (Fase 3.1: correções do teste em jogo)
 --
 -- MOD NOVO, SOMENTE SOM (sem suspensão a ar — ArLivre fora do escopo, por
 -- decisão do Juan, 2026-12-27). Baseado no GraveLivre.luau do Livre Auto
@@ -20,24 +20,34 @@
 --   * navegação em LISTA (Fase 1 aprovada), F4, trava de input de 14
 --     controles (setas travadas, WASD livre), canto superior esquerdo,
 --     tema escuro+ciano.
--- O que ficou de fora e por quê está em PHASE2-STATUS.md.
+-- O que ficou de fora e por quê está em PHASE3-STATUS.md.
 --
--- FASE 2 (esta versão): as ações do menu fazem coisas de verdade — criar,
--- remover, duplicar e posicionar caixas; salvar/usar encaixe; trocar
--- alto-falantes, médios, ovais e acabamento; LEDs (efeitos, aros, cor,
--- intensidade, velocidade, sensibilidade); fonte (pasta / Spotify / rádio),
--- volume, pausar, próxima/anterior, parar; vincular som; sensor de
--- abertura; abafamento; portas e carga; diagnóstico. O que ainda é stub
--- está marcado VISÍVEL no menu e listado no STATUS.
+-- FASE 3.1 (esta versão): correções do teste em jogo da v5/v0.3.0 —
+-- Tocar/Pausar separados com noção de estado, som para quando o veículo
+-- é deletado ou explode, dica "F4 abre o menu" some após ~10 s. O resto
+-- é a Fase 3: motor de MP3 PRÓPRIO dentro do MuseSound3DBox
+-- (minimp3, pasta MuseSound3D-Musicas/, pastas = álbuns, gapless) —
+-- o GraveLivreMusic.asi NÃO é mais usado. Protocolo novo ms3d:*
+-- (ms3d:car só espacial, ms3d:cmd com ações nomeadas, ms3d:beat,
+-- ms3d:status); "Atualizar lista de músicas" agora funciona (rescan);
+-- botões de álbum (só MP3). O resto é a Fase 2: criar, remover, duplicar
+-- e posicionar caixas; salvar/usar encaixe; trocar alto-falantes, médios,
+-- ovais e acabamento; LEDs (efeitos, aros, cor, intensidade, velocidade,
+-- sensibilidade); fonte (pasta / Spotify / rádio), volume, pausar,
+-- próxima/anterior, parar; vincular som; sensor de abertura; abafamento;
+-- portas e carga; diagnóstico. O que ainda é stub está marcado VISÍVEL
+-- no menu e listado no STATUS.
 --
 -- THREADING (regra do VISE): natives SÓ no tick, nunca em callback de UI.
 -- O menu só muda estado local e enfileira ações (queue_action); o tick
 -- executa run_action. vise.log só no tick (qlog enfileira).
 --
--- DEPENDÊNCIAS (plugins/): GraveLivreRadio.asi + GraveLivreRadio.dat,
--- GraveLivreMusic.asi (player de MP3), MuseSound3DBox.asi v0.2.3
--- (Spotify na caixa). O LivreAuto.asi e o GraveLivre.luau ORIGINAL ficam
--- DESATIVADOS — este arquivo é o script do mod novo.
+-- DEPENDÊNCIAS (plugins/): GraveLivreRadio.asi + GraveLivreRadio.dat
+-- (rádio — por enquanto; a Fase 3 só trocou o motor de MP3),
+-- MuseSound3DBox.asi v0.3.1 (Spotify + MP3 na caixa). O LivreAuto.asi,
+-- o GraveLivre.luau ORIGINAL e o GraveLivreMusic.asi ficam DESATIVADOS —
+-- este arquivo é o script do mod novo. Músicas MP3 em
+-- MuseSound3D-Musicas/ (dentro da pasta do mod), pastas = álbuns.
 --
 -- ESPACIAL (regra do Juan): o yaw da câmera JÁ vem em radianos
 -- (validador + log da Fase 0) — NÃO converter com math.rad. Se os lados
@@ -171,7 +181,7 @@ local S = {
     confirmLeft = 0,        -- janela de confirmação de exclusão (s)
     detectTimer = 0,        -- temporizador da detecção automática (s)
     ver = "?",              -- versão do VISE (preenchida na carga)
-    last_action = "MuseSound3D v4 — Fase 2. Escolha uma seção.",
+    last_action = "MuseSound3D v5.1 — Fase 3.1. Escolha uma seção.",
     ui_available = false,
     hud_seen = false,
     hud_window_failed = false,  -- janela no on_hud deu erro (testar no PC)
@@ -318,7 +328,7 @@ local function deck(id) return id==2 or id==25 or id==26 end
 local function say(s)
     s = tostring(s)
     S.last_action = s
-    qlog("GLmen " .. s)
+    qlog("MS3Dmen " .. s)
     pcall(vise.events.emit, "livre:status", { text = s })
 end
 local function exists(h)
@@ -357,8 +367,8 @@ end
 local function follows(o)
  return o.car~=nil and o.car==(radioCar or musicCar)
 end
--- PATCH v3: folderBeat ja aceita o beat do Spotify, porque a fonte Spotify usa
--- musicCar e deixa radioCar nil; o plugin emite glmusic:beat no mesmo formato.
+-- v5: folderBeat aceita o beat das duas fontes, porque Spotify e MP3
+-- usam musicCar; o plugin emite ms3d:beat no mesmo formato.
 local function folderBeat(data)
  if radioCar or not musicCar then return end
  local value=tonumber(type(data)=="table" and data.bass or tostring(data):match("%d+"))
@@ -366,7 +376,7 @@ local function folderBeat(data)
  sampleWave=w and (w-10000)/10000 or nil
  if value then age=0;peak=math.clamp(value/10000,0,1) end
 end
-vise.events.on("glmusic:beat",folderBeat)
+vise.events.on("ms3d:beat",folderBeat)
 local function numberField(data,k)
  if type(data)=="table" then return tonumber(data[k]) end
  return tonumber(tostring(data):match('"'..k..'"%s*:%s*(%d+)'))
@@ -1309,9 +1319,9 @@ end
 local musicTimer,musicMode,musicSlot=0,0,-1
 local musicLast={}
 local musicModes={"Auto","Aberto","Abafado"}
-vise.events.on("glmusic:status",function(data)
+vise.events.on("ms3d:status",function(data)
  local text=type(data)=="table" and data.text or tostring(data):match('"text"%s*:%s*"([^"]+)"')
- if text then S.track_text = text; say("GL | "..text) end
+ if text then S.track_text = text; say("MS3D | "..text) end
 end)
 local function currentRide()
  local ped=call("PLAYER::PLAYER_PED_ID","->h")
@@ -1324,7 +1334,7 @@ local function musicStop()
  musicCar=nil
  spotifyBox=nil -- PATCH v3
  musicHash=nil
- vise.events.emit("glmusic:car",{cmd=4})
+ vise.events.emit("ms3d:cmd",{action="stop"})
 end
 local sensorNames={[-1]="Automatico",[0]="Dianteira esq.",[1]="Dianteira dir.",[2]="Traseira esq.",[3]="Traseira dir.",[4]="Capô",[5]="Porta-malas"}
 local vanDoors={1,3,5}
@@ -1369,12 +1379,12 @@ local function opening(car,van,slot)
  return r,sensorNames[slot]
 end
 -- PATCH Radio na caixa (2026-12-26): spatial() aceita tambem o carro da radio.
-local function spatial(cmd)
+local function spatial()
  local car=musicCar or radioCar
  if not car then return end
  local hash=car==musicCar and musicHash or radioHash
  if not match(car,{hash=hash}) then
-  if car==musicCar then musicCar=nil;musicHash=nil;spotifyBox=nil;vise.events.emit("glmusic:car",{cmd=4})
+  if car==musicCar then musicCar=nil;musicHash=nil;spotifyBox=nil;vise.events.emit("ms3d:cmd",{action="stop"})
   else radioCar=nil;resetSignal() end
   return
  end
@@ -1415,17 +1425,17 @@ local function spatial(cmd)
  elseif musicMode==1 then ratio=1;lastSensor="Aberto manual"
  else lastSensor="Abafado manual" end
  local opened=math.clamp((ratio-.015)*1.35,0,1)
- musicLast={inside=(currentRide()==car and 1 or 0),distance=math.floor(d*100+.5),lid=math.floor(opened*100+.5),pan=math.floor(side*85),rear=math.floor(rear*100),cmd=cmd or 0}
- -- PATCH v3: cmd 9 marca os frames do Spotify para o plugin MuseSound3DBox
- -- (a pasta usa cmd 0; sem essa marca o plugin nao saberia qual player esta ativo).
- if spotifyBox and (cmd or 0)==0 then musicLast.cmd=9 end
- vise.events.emit("glmusic:car",musicLast)
+ musicLast={inside=(currentRide()==car and 1 or 0),distance=math.floor(d*100+.5),lid=math.floor(opened*100+.5),pan=math.floor(side*85),rear=math.floor(rear*100),source=(spotifyBox and "spotify" or "mp3")}
+ -- v5: ms3d:car é só espacial — sem cmd. A rádio NÃO emite ms3d:car
+ -- (o pulso dela vem do GraveLivreRadio via glradio:beat); o plugin
+ -- ativa a fonte do quadro (mp3/spotify) e desliga por timeout.
+ if car==musicCar then vise.events.emit("ms3d:car",musicLast) end
 end
 
 local function musicUpdate(dt)
  if not musicCar and not radioCar then return end
  musicTimer=musicTimer-dt
- if musicTimer<=0 then musicTimer=.045;spatial(0) end
+ if musicTimer<=0 then musicTimer=.045;spatial() end
 end
 
 local locks={}
@@ -1725,7 +1735,7 @@ function ACT.link_action()
         musicCar = car
         musicHash = call("ENTITY::GET_ENTITY_MODEL", "h->u64", car)
         bedMode = loadBed(musicHash)
-        spatial(0)
+        spatial()
         say("Som vinculado | Radio do carro mantida")
         return
     end
@@ -1742,7 +1752,7 @@ function ACT.link_action()
     musicCar = car
     musicHash = call("ENTITY::GET_ENTITY_MODEL", "h->u64", car)
     bedMode = loadBed(musicHash)
-    spatial(0)
+    spatial()
     say("Som vinculado ao carro atual")
 end
 
@@ -1751,7 +1761,7 @@ function ACT.src_set_pasta()
     resetSignal()
     if spotifyBox then
         spotifyBox = nil
-        vise.events.emit("glmusic:car", { cmd = 4 })
+        vise.events.emit("ms3d:cmd", { action = "stop" })
     end
     S.fonte = "pasta"
     S.manual_src = true
@@ -1760,7 +1770,7 @@ function ACT.src_set_pasta()
             return
         end
     end
-    spatial(0)
+    spatial()
     say("Fonte: Pasta (MP3 / Pendrive) — use Tocar para iniciar")
     save_later()
 end
@@ -1778,7 +1788,7 @@ function ACT.src_set_spotify()
     spotifyBox = true
     S.fonte = "spotify"
     S.manual_src = true
-    spatial(0)
+    spatial()
     say("Fonte | Spotify na caixa")
     save_later()
 end
@@ -1811,14 +1821,22 @@ function ACT.src_status()
 end
 
 -- --- mídia / volume ---------------------------------------------------------
--- 85/86/87 do v3: Spotify -> teclas de mídia (glspotify:cmd); pasta -> cmd
--- 1/2/3 do player; rádio -> aviso (a rádio é do jogo, não pausa por aqui).
+-- v5.1: Tocar e Pausar são botões SEPARADOS, com noção de estado — o
+-- toggle cego ("Pausar/Retomar" mandando a tecla de mídia sem saber se o
+-- Spotify estava tocando) é o que fazia o "tocar no carro não despausar"
+-- e o som "voltar sozinho". O plugin (ms3d:spotify_cmd play/pause) só
+-- envia a tecla quando o estado real difere do desejado; MP3 usa
+-- ms3d:cmd play/pause absolutos. Rádio -> aviso (a rádio é do jogo,
+-- não pausa por aqui). O protocolo antigo, com cmd numérico (1/2/3),
+-- morreu com o GraveLivreMusic.asi.
 function ACT.media_cmd(kind)
     if spotifyBox then
-        vise.events.emit("glspotify:cmd", { cmd = kind })
-        say("Spotify | " .. (kind == "pause" and "Pausar/Retomar" or kind == "prev" and "Faixa anterior" or "Proxima faixa"))
-        if kind == "pause" then
-            S.playing = not S.playing
+        vise.events.emit("ms3d:spotify_cmd", { cmd = kind })
+        say("Spotify | " .. (kind == "play" and "Tocar" or kind == "pause" and "Pausar" or kind == "prev" and "Faixa anterior" or "Proxima faixa"))
+        if kind == "play" then
+            S.playing = true
+        elseif kind == "pause" then
+            S.playing = false
         end
         return
     end
@@ -1831,12 +1849,13 @@ function ACT.media_cmd(kind)
             return
         end
     end
-    local cmd = kind == "pause" and 1 or kind == "prev" and 2 or 3
-    spatial(cmd)
-    if kind == "pause" then
-        S.playing = not S.playing
+    vise.events.emit("ms3d:cmd", { action = kind })
+    if kind == "play" then
+        S.playing = true
+    elseif kind == "pause" then
+        S.playing = false
     end
-    say(kind == "pause" and "Pasta | Tocar/Pausar" or kind == "prev" and "Pasta | Faixa anterior" or "Pasta | Proxima faixa")
+    say(kind == "play" and "Pasta | Tocar" or kind == "pause" and "Pasta | Pausar" or kind == "prev" and "Pasta | Faixa anterior" or "Pasta | Proxima faixa")
 end
 
 function ACT.stop_source()
@@ -1845,10 +1864,11 @@ function ACT.stop_source()
     say("Parado | Fonte desligada")
 end
 
--- Volume (tick): S.volume é o alvo (0..150, passos de 10). O plugin e o
--- player de MP3 só aceitam +/- 10% por comando (cmd 6/5), então o tick
--- emite até 3 comandos por frame até alcançar o alvo — e se auto-corrige
--- se o volume real estiver diferente do mostrado.
+-- Volume (tick): S.volume é o alvo (0..150, passos de 10). O plugin só
+-- aceita +/- 10% por comando ("vol+"/"vol-"), então o tick emite até 3
+-- comandos por frame até alcançar o alvo — e se auto-corrige se o volume
+-- real estiver diferente do mostrado. O volume é UM só para as duas
+-- fontes (Spotify e MP3 compartilham o user_volume do DSP).
 function ACT.apply_volume()
     if S.volume == S.vol_applied then
         return
@@ -1863,9 +1883,9 @@ function ACT.apply_volume()
         return
     end
     steps = math.min(steps, 3)
-    local cmd = diff > 0 and 6 or 5
+    local action = diff > 0 and "vol+" or "vol-"
     for _ = 1, steps do
-        vise.events.emit("glmusic:car", { cmd = cmd })
+        vise.events.emit("ms3d:cmd", { action = action })
     end
     S.vol_applied = S.vol_applied + (diff > 0 and steps * 10 or -steps * 10)
 end
@@ -1910,7 +1930,7 @@ function ACT.apply_bed()
     if car == musicCar or car == radioCar then
         musicSlot = -1
         musicMode = 0
-        spatial(0)
+        spatial()
     end
     say(BED_MODES[S.bed_mode] == "Aberta" and "Cacamba aberta | Salvo"
         or BED_MODES[S.bed_mode] == "Fechada" and "Cacamba coberta | Salvo"
@@ -1927,7 +1947,7 @@ function ACT.sensor_set(kind)
         musicSlot = -1
         musicMode = 0
         if musicCar or radioCar then
-            spatial(0)
+            spatial()
         end
         say("Sensor automatico")
         return
@@ -1949,7 +1969,7 @@ function ACT.sensor_set(kind)
             musicSlot = -1
             musicMode = 0
             bedMode = value
-            spatial(0)
+            spatial()
         else
             bedMode = value
         end
@@ -1959,7 +1979,7 @@ function ACT.sensor_set(kind)
     musicSlot = kind
     musicMode = 0
     if musicCar or radioCar then
-        spatial(0)
+        spatial()
     end
     say("Sensor | " .. sensorNames[musicSlot])
 end
@@ -1972,7 +1992,7 @@ end
 
 -- Combina os toggles da Fase 1 no musicMode do v3 (estado puro — seguro em
 -- callback de UI): som externo off -> abafado (2); on + sensor on -> auto
--- (0); on + sensor off -> aberto (1). O spatial(0) de 45 ms aplica sozinho.
+-- (0); on + sensor off -> aberto (1). O spatial() de 45 ms aplica sozinho.
 function ACT.apply_audio_mode()
     if not S.som_externo then
         musicMode = 2
@@ -2302,7 +2322,7 @@ function ACT.sensor_status_action()
         say("Inicie a musica dentro do carro")
         return
     end
-    spatial(0)
+    spatial()
     if musicCar or radioCar then
         say(string.format("%s | %s %d%% | %.1f m",
             musicLast.inside == 1 and "Cabine" or "Exterior",
@@ -2426,16 +2446,25 @@ function ACT.run_action(e)
                 ACT.src_status()
             end
         elseif id == "refresh_list" then
-            -- "Atualizar lista de músicas": o .luau original não trata este
-            -- item — o número exato que o LivreAuto.asi mandava não está no
-            -- .luau. Melhor esforço: cmd 7 é o único comando de música sem
-            -- uso documentado no v3 (91 -> cmd 7). Se o player não reagir,
-            -- a lista é relida quando o player reinicia (Tocar).
+            -- v5: "Atualizar lista" agora funciona de verdade — o motor
+            -- próprio relê a pasta MuseSound3D-Musicas (rescan). No
+            -- Grave, o cmd 8 era o rescan e a v4 mandava o cmd 7 errado
+            -- (que era só a consulta de faixa atual).
             if musicCar and not spotifyBox and not radioCar then
-                vise.events.emit("glmusic:car", { cmd = 7 })
+                vise.events.emit("ms3d:cmd", { action = "rescan" })
             end
             say("Lista de musicas atualizada")
-        elseif id == "play_pause" then
+        elseif id == "album_prev" or id == "album_next" then
+            -- v5: troca de álbum (pastas = álbuns) — só no MP3. No
+            -- original não havia botão de álbum.
+            if spotifyBox or radioCar or not musicCar then
+                say("Albuns so no MP3 (Pasta)")
+            else
+                vise.events.emit("ms3d:cmd", { action = id })
+            end
+        elseif id == "play" then
+            ACT.media_cmd("play")
+        elseif id == "pause" then
             ACT.media_cmd("pause")
         elseif id == "prev" then
             ACT.media_cmd("prev")
@@ -2472,6 +2501,22 @@ function ACT.run_action(e)
 end
 
 -- --- update (tick): lógica de verdade, com menu aberto ou fechado --------------
+-- v0.3.1: o carro vinculado existe e está vivo? Um veículo deletado
+-- (mod menu) ou destruído (explodiu) deixava o handle em musicCar e o
+-- spatial() seguia mandando quadros — o som não parava nunca.
+-- IS_ENTITY_DEAD com pcall: se a native não existir no mapa, o pcall
+-- falha e só vale o exists() (fail-open).
+local function car_alive(h)
+    if not exists(h) then
+        return false
+    end
+    local ok, dead = pcall(call, "ENTITY::IS_ENTITY_DEAD", "h->b", h)
+    if ok and dead then
+        return false
+    end
+    return true
+end
+
 function ACT.update(dt)
     if confirm then
         S.confirmLeft = S.confirmLeft - dt
@@ -2480,10 +2525,27 @@ function ACT.update(dt)
         end
     end
     if S.native_ok then
+        -- v0.3.1: veículo deletado ou destruído -> para o som. O pause
+        -- do Spotify vai junto: sem ele, o capture.stop() devolveria o
+        -- volume do aplicativo e o Spotify continuaria tocando no
+        -- desktop depois que a caixa parasse.
+        if musicCar and not car_alive(musicCar) then
+            local was_spotify = spotifyBox
+            musicStop()
+            S.playing = false
+            if was_spotify then
+                pcall(vise.events.emit, "ms3d:spotify_cmd", { cmd = "pause" })
+            end
+            say("Veiculo destruido ou removido — som parado")
+        elseif radioCar and not car_alive(radioCar) then
+            radioCar = nil
+            resetSignal()
+            say("Veiculo da radio destruido ou removido")
+        end
         local okMusic, musicError = pcall(musicUpdate, dt)
         if not okMusic then
             pcall(musicStop)
-            say("GL player " .. tostring(musicError))
+            say("MS3D player " .. tostring(musicError))
         end
         local okMotion, motionError = pcall(maintain, dt)
         if not okMotion and pending then
@@ -2811,9 +2873,12 @@ local function rows_for_page(page)
         return {
             back_row(),
             { id = "page:fonte", label = "Fonte dos graves", kind = "submenu", target = "fonte" },
-            { id = "play_pause", label = "Tocar ou pausar", kind = "action" },
+            { id = "play", label = "Tocar", kind = "action" },
+            { id = "pause", label = "Pausar", kind = "action" },
             { id = "prev", label = "Faixa anterior", kind = "action" },
             { id = "next", label = "Próxima faixa", kind = "action" },
+            { id = "album_prev", label = "Álbum anterior", kind = "action" },
+            { id = "album_next", label = "Próximo álbum", kind = "action" },
             { id = "stop", label = "Parar", kind = "action" },
             { id = "vol_minus", label = "Volume -", kind = "action" },
             { id = "vol_plus", label = "Volume +", kind = "action" },
@@ -2957,7 +3022,7 @@ local function do_action(id, row)
         led_speed = {}, gain_cycle = {},
         src_pasta = {}, src_spotify = {}, src_radio = {}, src_status = {},
         track_now = {}, refresh_list = {},
-        play_pause = {}, prev = {}, next = {}, stop = {},
+        play = {}, pause = {}, prev = {}, next = {}, album_prev = {}, album_next = {}, stop = {},
         link = {}, sensor_set = { kind = row.skind }, abafamento = {}, sensor_status = {},
         door = { door = row.door, mode = row.mode },
         doors_release = {}, cargo = {},
@@ -3288,12 +3353,15 @@ end
 -- ---------------------------------------------------------------------------
 vise.ui.on_hud(function()
     S.hud_seen = true
+    S.hud_hint_frames = (S.hud_hint_frames or 0) + 1
     if not S.menu_open then
+        if S.hud_hint_frames <= 600 then
         vise.ui.draw_rect(16, 16, 330, 46, 0.03, 0.10, 0.16, 0.85, 6.0)
         vise.ui.draw_rect(16, 16, 5, 46, 0.15, 0.75, 0.80, 1.0, 2.0)
         vise.ui.draw_text(30, 24, "MuseSound3D  |  F4 abre o menu", 0.92, 0.95, 0.97, 1.0, S.font_id)
         vise.ui.draw_text(30, 42, "Fonte: " .. FONTE_NOME[S.fonte] .. "  •  Insert abre o overlay",
             0.55, 0.65, 0.70, 1.0, S.font_id)
+        end
         return
     end
     -- Menu aberto pelo F4: a janela é desenhada aqui, em todo frame.
@@ -3352,7 +3420,7 @@ end
 vise.on_tick(function(dt)
     if not S.tick_logged then
         S.tick_logged = true
-        log_now("tick rodando (MuseSound3D v4 — Fase 2)")
+        log_now("tick rodando (MuseSound3D v5.1 — Fase 3.1)")
         if S.hud_seen then
             log_now("on_hud rodando (overlay vivo)")
         end
@@ -3482,4 +3550,4 @@ vise.on_unload(function(reason)
     log_now("descarregado (" .. tostring(reason) .. ")")
 end)
 
-log_now("MuseSound3D v4 carregado — Fase 2 (logica ligada) — aperte F4 no jogo")
+log_now("MuseSound3D v5.1 carregado — Fase 3.1 (correções do teste) — aperte F4 no jogo")
