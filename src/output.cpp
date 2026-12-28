@@ -26,8 +26,14 @@ bool WaveOut::open() {
     {
         WAVEOUTCAPS caps{};
         if (waveOutGetDevCaps(reinterpret_cast<UINT_PTR>(dev), &caps, sizeof caps) ==
-            MMSYSERR_NOERROR)
-            device_name_ = caps.szPname;
+            MMSYSERR_NOERROR) {
+            // WAVEOUTCAPS is wide (UNICODE build): convert the device name
+            // to UTF-8 — assigning WCHAR[32] to std::string does not compile.
+            char narrow[128] = {};
+            WideCharToMultiByte(CP_UTF8, 0, caps.szPname, -1, narrow,
+                                static_cast<int>(sizeof narrow), nullptr, nullptr);
+            device_name_ = narrow;
+        }
     }
     for (auto& b : blocks_) {
         b.hdr.lpData = reinterpret_cast<LPSTR>(b.pcm);
