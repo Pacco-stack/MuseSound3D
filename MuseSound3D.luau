@@ -1,6 +1,6 @@
--- MuseSound3D.luau — v5.11 (Fase 3.12: painel ESTÁTICO (no_move) +
--- rolagem NATIVA do ImGui (sem o limite manual de 9 linhas) + debounce
--- do F4 (ciclos abre/fecha do teste v5.10); trava igual à v5.3)
+-- MuseSound3D.luau — v5.12 (Fase 3.13: setas FORA do menu — filtro de
+-- teclas de navegação do ImGui no plugin + no_nav no window
+-- (forward-compat para um VISE com o patch); trava igual à v5.3)
 --
 -- MOD NOVO, SOMENTE SOM (sem suspensão a ar — ArLivre fora do escopo, por
 -- decisão do Juan, 2026-12-27). Baseado no GraveLivre.luau do Livre Auto
@@ -158,6 +158,45 @@
 -- fechamento com 1-2 ticks APESAR do debounce, o toggle não vem do F4
 -- e a investigação vai para go_back()/handler duplicado. Trava de input
 -- INTACTA (tópico 2 fora de escopo).
+--
+-- FASE 3.13 (esta versão): "as setas ainda interagem com o menu"
+-- (Juan, teste da v5.11, log vise-bf3bfc35.log, 922 linhas, 2026-12-28:
+-- o mouse funcionou e ficou bom, o painel ficou estático, a rolagem
+-- funcionou, abrir/fechar limpo — mas as setas ainda mexem no menu).
+-- O QUE AS SETAS FAZEM DE FATO (provado no fonte do VISE + no draw
+-- deste .luau): o host liga a navegação por teclado do ImGui
+-- GLOBALMENTE (core/src/dx12_imgui_overlay.cpp:4178:
+-- io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard) e o WndProc
+-- do overlay entrega as teclas ao ImGui quando o overlay está visível
+-- — a trava deste .luau só bloqueia os controles DO JOGO, nunca o
+-- WndProc. TODA linha do menu é um vise.ui.button() (navegável), e há
+-- checkboxes e sliders (navegáveis também): as setas movem o FOCO do
+-- ImGui entre os botões e, no limite, ROLAM a janela; Enter/Espaço
+-- num botão focado fazem ImGui::Button() retornar true — o .luau
+-- ATIVARIA a linha focada mesmo com o teclado "desligado" desde a
+-- v5.10. O hl ("> " na lista) NÃO é o foco do ImGui: as setas mexem
+-- no foco/rolagem sem tocar no hl. O log não registra foco nem teclas,
+-- então o sintoma é provado pelo relato do Juan + este caminho.
+-- CAMADA DO CONSERTO (avaliada em ordem, ver o plugin 0.3.13):
+-- (1) NENHUM caminho exposto pelo vise.ui desliga a navegação: o
+-- enum de flags (plugins/luau/include/vise_luau.h) tem só
+-- no_title/no_resize/no_move/no_bg/auto_resize e o ui_window
+-- (plugins/luau/src/plugin.cpp:8114-8122) lê SÓ essas 5 chaves —
+-- NÃO existe no_nav; o bridge mapeia só os bits 0x01-0x10.
+-- (2) O conserto LIMPO é no host (docs/vise-host-patch-no-nav.md):
+-- no_nav no plugin luau mapeando para ImGuiWindowFlags_NoNav — mas
+-- o patch vive FORA do nosso repo e o zip NÃO muda o host.
+-- (3) O QUE SHIPA HOJE é o filtro do plugin (src/nav_filter.h):
+-- gancho WH_KEYBOARD_LL que veta SÓ as teclas de navegação do ImGui
+-- (setas, Tab, Enter, Espaço, PgUp, PgDn, Home, End), SÓ no keydown,
+-- SÓ com o menu aberto (ms3d:menu), SÓ com o jogo em primeiro plano,
+-- NUNCA input injetado (o nosso Insert/F6 passa sempre), NUNCA WASD,
+-- F4 ou Escape. Contador de vetos no status de 10 s ("nav=N").
+-- Este .luau passa no_nav = true no window (abaixo): o VISE 0.2.0
+-- IGNORA a chave (chaves desconhecidas na tabela são ignoradas, sem
+-- erro — read_opt_table_bool só lê as que conhece); num host com o
+-- patch, ela vale nativamente e o filtro vira redundante (inofensivo).
+-- Trava de input INTACTA (tópico 2 fora de escopo).
 --
 -- FASE 3.9: o bind F4→F6 vive DENTRO do mod — sem
 -- AutoHotkey (pedido do Juan, 2026-12-28). O F6 do VISE libera o cursor
@@ -432,7 +471,7 @@ local S = {
     confirmLeft = 0,        -- janela de confirmação de exclusão (s)
     detectTimer = 0,        -- (v5.3: sem uso — a detecção automática saiu)
     ver = "?",              -- versão do VISE (preenchida na carga)
-    last_action = "MuseSound3D v5.11 — Fase 3.12. Clique numa opção.",
+    last_action = "MuseSound3D v5.12 — Fase 3.13. Clique numa opção.",
     ui_available = false,
     hud_seen = false,
     hud_window_failed = false,  -- janela no on_hud deu erro (testar no PC)
@@ -3571,6 +3610,14 @@ local function draw_menu_window()
         -- mouse segurava o painel e o movia; ver o cabeçalho, FASE 3.12).
         no_move = true,
         no_resize = true,
+        -- v5.12: no_nav = true — DESLIGA a navegação por teclado do
+        -- ImGui nesta janela (as setas moviam o foco/rolavam a janela
+        -- e Enter/Espaço ativavam o botão focado; ver o cabeçalho,
+        -- FASE 3.13). FORWARD-COMPAT: o VISE 0.2.0 IGNORA esta chave
+        -- (não existe no_nav no ui_window dele) — quem trava as setas
+        -- HOJE é o filtro do plugin (src/nav_filter.h). Num host com
+        -- o patch (docs/vise-host-patch-no-nav.md), ela vale nativa.
+        no_nav = true,
     })
 
     if font_pushed then
@@ -3651,7 +3698,7 @@ vise.on_tick(function(dt)
     S.tick_n = (S.tick_n or 0) + 1
     if not S.tick_logged then
         S.tick_logged = true
-        log_now("tick rodando (MuseSound3D v5.11 — Fase 3.12)")
+        log_now("tick rodando (MuseSound3D v5.12 — Fase 3.13)")
         if S.hud_seen then
             log_now("on_hud rodando (overlay vivo)")
         end
@@ -3781,4 +3828,4 @@ vise.on_unload(function(reason)
     log_now("descarregado (" .. tostring(reason) .. ")")
 end)
 
-log_now("MuseSound3D v5.11 carregado — Fase 3.12 (painel estatico + rolagem nativa + debounce do F4; teclado desligado, só F4; trava igual à v5.3) — aperte F4 no jogo")
+log_now("MuseSound3D v5.12 carregado — Fase 3.13 (painel estatico + rolagem nativa + debounce do F4 + filtro de setas; teclado desligado, só F4; trava igual à v5.3) — aperte F4 no jogo")

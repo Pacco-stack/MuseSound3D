@@ -39,6 +39,7 @@
 #include "spotify_cmd.h"    // v0.3.8: decisão pura de Tocar/Pausar (testável)
 #include "status_payload.h"  // v0.3.8: JSON de ms3d:status/notice (testável)
 #include "menu_f6.h"         // v0.3.9: decisão pura do bind F4→F6 (testável)
+#include "nav_filter.h"      // v0.3.13: filtro de teclas de navegação do ImGui
 
 namespace {
 
@@ -111,7 +112,7 @@ BOOL CALLBACK find_spotify_window_cb(HWND hwnd, LPARAM lParam) {
 }
 
 constexpr const char* kPluginName = "MuseSound3DBox";
-constexpr const char* kVersion = "0.3.12";
+constexpr const char* kVersion = "0.3.13";
 constexpr const char* kAuthor = "Muse/Juan (GPL-3.0, see README-BUILD.md)";
 
 // Single active source (Spotify XOR MP3). Stored as int for std::atomic.
@@ -168,6 +169,10 @@ struct Plugin {
     vise_handle_t spotify_handle{};  // v0.3.0: "ms3d:spotify_cmd" subscription
     vise_handle_t menu_handle{};     // v0.3.9: "ms3d:menu" subscription (bind F4→F6)
     bool registered = false;
+    // v0.3.13: filtro de teclas de navegação do ImGui (WH_KEYBOARD_LL —
+    // ver nav_filter.h). Instalado no init; o estado do menu vem de
+    // on_ms3d_menu (o mesmo evento do Insert+F6).
+    ms3d::NavFilter nav_filter_;
 
     Config config{};
     Logger log;
@@ -603,8 +608,12 @@ struct Plugin {
     void on_ms3d_menu(std::string_view payload) {
         const int open = ms3d::decide_menu_f6(payload);
         if (open == 1) {
+            // v0.3.13: o filtro de navegação passa a vetar as setas (o
+            // menu está aberto — ver nav_filter.h).
+            nav_filter_.set_menu_open(true);
             send_menu_keys("menu abriu");
         } else if (open == 0) {
+            nav_filter_.set_menu_open(false);
             send_menu_keys("menu fechou");
         } else {
             // v0.3.10: registra o payload cru (truncado) junto com a
@@ -889,13 +898,14 @@ struct Plugin {
                     : (mp3 && mp3->is_flowing());
             char buf[256];
             std::snprintf(buf, sizeof buf,
-                          "spotifybox: ativo | fonte=%s dentro=%d dist=%.1f m tampa=%d%% pan=%d ganho=%.2f vol=%d%% audio=%s underruns=%llu",
+                          "spotifybox: ativo | fonte=%s dentro=%d dist=%.1f m tampa=%d%% pan=%d ganho=%.2f vol=%d%% audio=%s underruns=%llu nav=%llu",
                           s == Source::spotify ? "spotify" : "mp3",
                           p.inside, p.distance_cm / 100.0, p.lid_pct, p.pan,
                           dsp.current_gain(),
                           static_cast<int>(std::lround(dsp.user_volume() * 100.f)),
                           flowing ? "sim" : "nao",
-                          static_cast<unsigned long long>(underruns_.load(std::memory_order_acquire)));
+                          static_cast<unsigned long long>(underruns_.load(std::memory_order_acquire)),
+                          static_cast<unsigned long long>(nav_filter_.blocked()));
             log_line(buf);
         }
     }
@@ -1086,6 +1096,22 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info) {
     }
 
     diag_write(g_plugin.dll_dir, "diag: subscribe_event done");
+    // v0.3.13: filtro de teclas de navegação do ImGui (setas/Enter/
+    // Espaço/Tab — ver nav_filter.h). Instalado AQUI, no fim do init
+    // (depois de todas as inscrições que podem falhar — se alguma
+    // falhar antes, o filtro nem chega a existir e não há o que
+    // limpar). NÃO instalar na abertura do menu: o gancho LL precisa
+    // de thread com message pump, e instalar na hora do evento
+    // travaria o dispatch. Se falhar, o plugin segue SEM o filtro
+    // (fail-open — o bug persiste, nada quebra); o estado do menu
+    // vem de on_ms3d_menu.
+    if (!g_plugin.nav_filter_.install()) {
+        g_plugin.log_line(
+            "spotifybox: nav filter indisponivel (setas podem interagir com o menu)");
+    } else {
+        g_plugin.log_line(
+            "spotifybox: nav filter instalado (teclas de navegação travadas só com o menu aberto)");
+    }
     g_plugin.host = api;
     g_plugin.registered = true;
     g_plugin.audio_thread = std::thread(&Plugin::audio_main, &g_plugin);
@@ -1096,11 +1122,17 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info) {
     g_plugin.audio_running.store(true);
     diag_write(g_plugin.dll_dir, "diag: audio thread started");
     g_plugin.log_line(
-        "MuseSound3DBox v0.3.12 inicializado (Spotify + MP3 na caixa; "
-        "use o .luau v5.11 — eventos ms3d:* — e desative o vi_radio.asi no teste)");
+        "MuseSound3DBox v0.3.13 inicializado (Spotify + MP3 na caixa; "
+        "use o .luau v5.12 — eventos ms3d:* — e desative o vi_radio.asi no teste)");
     diag_write(g_plugin.dll_dir, "diag: init OK");
     return VISE_OK;
     } catch (...) {
+        // v0.3.13: se o init falhar DEPOIS do filtro instalado (ex.:
+        // a thread de áudio não subir), desinstala o gancho — senão
+        // ele ficaria vivo no processo com o plugin "não registrado"
+        // e o shutdown (que retorna cedo sem registered) nunca o
+        // limparia.
+        g_plugin.nav_filter_.shutdown();
         return VISE_ERR_INTERNAL;
     }
 }
@@ -1114,6 +1146,11 @@ VISE_PLUGIN_SHUTDOWN(const vise_host_api_v1* host) {
     // the MP3 decode thread, then the capture (restores the Spotify
     // mixer), then waveOut, then the VISE registrations.
     g_plugin.stopping.store(true, std::memory_order_release);
+    // v0.3.13: desinstala o gancho de teclado ANTES de fechar o log —
+    // o proc do gancho vive nesta .asi e não pode rodar durante o
+    // descarregamento. (O proc não loga, então a ordem com o log é só
+    // higiene: sem gancho, sem callback depois daqui.)
+    g_plugin.nav_filter_.shutdown();
     if (g_plugin.audio_thread.joinable()) g_plugin.audio_thread.join();
     g_plugin.audio_running.store(false);
     if (g_plugin.mp3) g_plugin.mp3->shutdown();
