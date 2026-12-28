@@ -1,6 +1,6 @@
 # MuseSound3D — som espacial na caixa de som
 
-> **Status: código-fonte v0.3.1, NÃO testado em jogo.** O GitHub Actions
+> **Status: código-fonte v0.3.2, NÃO testado em jogo.** O GitHub Actions
 > aqui só compila o `.asi` e roda o teste offline do SDK da VISE.
 > Antes de usar no jogo, leia `BUILD-STATUS.md` e `README-BUILD.md`.
 

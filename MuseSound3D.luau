@@ -1,4 +1,5 @@
--- MuseSound3D.luau — v5.1 (Fase 3.1: correções do teste em jogo)
+-- MuseSound3D.luau — v5.2 (Fase 3.2: Insert/Enter no menu, abafamento do
+-- porta-malas ao vivo, LED acompanha a caixa)
 --
 -- MOD NOVO, SOMENTE SOM (sem suspensão a ar — ArLivre fora do escopo, por
 -- decisão do Juan, 2026-12-27). Baseado no GraveLivre.luau do Livre Auto
@@ -17,12 +18,19 @@
 --   * fonte com 3 opções — Músicas da pasta (Pendrive), Spotify na caixa,
 --     Rádio do carro — e as 2 estações da rádio do jogo (Spotify e
 --     Pendrive); volume e troca de faixa nas duas; álbum só para MP3;
---   * navegação em LISTA (Fase 1 aprovada), F4, trava de input de 14
---     controles (setas travadas, WASD livre), canto superior esquerdo,
+--   * navegação em LISTA (Fase 1 aprovada), F4, trava de input de 16
+--     controles (setas + Enter travados, WASD livre), canto superior esquerdo,
 --     tema escuro+ciano.
 -- O que ficou de fora e por quê está em PHASE3-STATUS.md.
 --
--- FASE 3.1 (esta versão): correções do teste em jogo da v5/v0.3.0 —
+-- FASE 3.2 (esta versão): correções do teste em jogo da v5.1 — Insert
+-- volta no menu como o Backspace e Enter só seleciona no menu (ambos
+-- travados do jogo); o abafamento do porta-malas segue o ângulo AO VIVO
+-- da tampa (antes, com caçamba "aberta", o lid ficava forçado em 100%
+-- mesmo com a tampa fechada sozinha ao dirigir); o LED acompanha a caixa
+-- em movimento (compensa 1 quadro com a velocidade da caixa).
+--
+-- FASE 3.1: correções do teste em jogo da v5/v0.3.0 —
 -- Tocar/Pausar separados com noção de estado, som para quando o veículo
 -- é deletado ou explode, dica "F4 abre o menu" some após ~10 s. O resto
 -- é a Fase 3: motor de MP3 PRÓPRIO dentro do MuseSound3DBox
@@ -44,7 +52,7 @@
 --
 -- DEPENDÊNCIAS (plugins/): GraveLivreRadio.asi + GraveLivreRadio.dat
 -- (rádio — por enquanto; a Fase 3 só trocou o motor de MP3),
--- MuseSound3DBox.asi v0.3.1 (Spotify + MP3 na caixa). O LivreAuto.asi,
+-- MuseSound3DBox.asi v0.3.2 (Spotify + MP3 na caixa). O LivreAuto.asi,
 -- o GraveLivre.luau ORIGINAL e o GraveLivreMusic.asi ficam DESATIVADOS —
 -- este arquivo é o script do mod novo. Músicas MP3 em
 -- MuseSound3D-Musicas/ (dentro da pasta do mod), pastas = álbuns.
@@ -76,8 +84,8 @@ local THEME = {
 
 -- ---------------------------------------------------------------------------
 -- Trava de input (PAD::DISABLE_CONTROL_ACTION, grupos 0 e 2, todo tick com
--- o menu aberto). Lista ESTREITA (revisão 2026-12-27): SÓ as setas e o
--- celular. Nomes confirmados no trainer do VISE
+-- o menu aberto). Lista ESTREITA (revisão 2026-12-27; v5.2 acrescenta
+-- o Enter): setas, celular e Enter. Nomes confirmados no trainer do VISE
 -- (plugins/vise-menu/src/trainer.cpp:1707-1738, "Lock Game Input") para
 -- FRONTEND_*, GAME_MENU_* e INPUT_PHONE/INPUT_CELLPHONE_CANCEL; os
 -- INPUT_CELLPHONE_* direcionais são os nomes padrão do RAGE para navegar
@@ -86,8 +94,10 @@ local THEME = {
 -- no-op inofensivo). Os hashes JOAAT são calculados no carregamento
 -- (vise.joaat); sem vise.native, a lista fica vazia e a trava desliga
 -- sozinha. FORA da lista de propósito: INPUT_MOVE_* (WASD), INPUT_JUMP,
--- INPUT_SPRINT, INPUT_ENTER, INPUT_VEH_*, INPUT_LOOK_*, INPUT_ATTACK/AIM
--- — o personagem anda normal com o menu aberto (pedido do Juan).
+-- INPUT_SPRINT, INPUT_VEH_*, INPUT_LOOK_*, INPUT_ATTACK/AIM — o
+-- personagem anda normal com o menu aberto (pedido do Juan). INPUT_ENTER
+-- (tecla F — entrar/sair do veículo) continua FORA: o Enter físico é
+-- INPUT_FRONTEND_ACCEPT (+ INPUT_GAME_MENU_ACCEPT), travados na v5.2.
 -- ---------------------------------------------------------------------------
 local LOCK_GROUPS = { 0, 2 }
 local LOCK_CONTROLS = {
@@ -100,6 +110,8 @@ local LOCK_CONTROLS = {
     "INPUT_CELLPHONE_UP", "INPUT_CELLPHONE_DOWN", "INPUT_CELLPHONE_LEFT", "INPUT_CELLPHONE_RIGHT",
     -- Abrir o celular (seta para cima) e fechar/cancelar o celular.
     "INPUT_PHONE", "INPUT_CELLPHONE_CANCEL",
+    -- Enter físico (selecionar no menu): aceitar nos dois contextos.
+    "INPUT_FRONTEND_ACCEPT", "INPUT_GAME_MENU_ACCEPT",
 }
 local LOCK_HASHES = {}  -- preenchido no carregamento (vise.joaat)
 
@@ -181,7 +193,7 @@ local S = {
     confirmLeft = 0,        -- janela de confirmação de exclusão (s)
     detectTimer = 0,        -- temporizador da detecção automática (s)
     ver = "?",              -- versão do VISE (preenchida na carga)
-    last_action = "MuseSound3D v5.1 — Fase 3.1. Escolha uma seção.",
+    last_action = "MuseSound3D v5.2 — Fase 3.2. Escolha uma seção.",
     ui_available = false,
     hud_seen = false,
     hud_window_failed = false,  -- janela no on_hud deu erro (testar no PC)
@@ -783,6 +795,12 @@ end
 local function renderLED(o,dt,budget)
  local rgb,level=lightValues(o,dt)
  if level<.015 then return end
+ local evx,evy,evz=0,0,0
+ local okv,vx,vy,vz=pcall(call,"ENTITY::GET_ENTITY_VELOCITY","h->v3",o.h)
+ if okv and type(vx)=="number" and type(vy)=="number" and type(vz)=="number" then
+  local step=math.min(dt or 0,.05)
+  evx,evy,evz=vx*step,vy*step,vz*step
+ end
  local s=scale(o)*zoom(o)/anchorScale(o)
  if not o.rig then o.rig=lightRig(o) end
  local points=o.rig
@@ -796,6 +814,7 @@ local function renderLED(o,dt,budget)
   local i=1+math.floor((j-.5)*#points/n)
   local point=points[i]
   local x,y,z=call("ENTITY::GET_OFFSET_FROM_ENTITY_IN_WORLD_COORDS","h,v3->v3",o.h,point[1]*s,point[3]*s,point[2]*s)
+  x,y,z=x+evx,y+evy,z+evz
   local col=rgb
   local intensity=level
   if o.mode==7 then
@@ -1418,7 +1437,14 @@ local function spatial()
  if musicMode==0 then
   local van=string.upper(tostring(hash))=="0X96E180FBD7265F71"
   if musicSlot==-1 and bedOpen(car,hash,van,bedMode) then
-   ratio=1;lastSensor="Cacamba aberta"
+   -- v5.2: a cacamba e "aberta" por tipo (deck/picape), mas a tampa
+   -- traseira fecha sozinha quando o carro anda — le o angulo AO VIVO
+   -- da tampa (porta 5) em vez de forcar 1, para o abafamento acompanhar
+   -- (o log v0.3.1 mostrava tampa=100% a 13-14 m dirigindo). Sem leitura,
+   -- mantem o comportamento antigo (aberta).
+   local lid_live=readOpening(car,5)
+   if lid_live then ratio=lid_live;lastSensor="Cacamba (tampa "..math.floor(lid_live*100+.5).."%)"
+   else ratio=1;lastSensor="Cacamba aberta" end
   else
    ratio,lastSensor=opening(car,van,musicSlot)
   end
@@ -3333,7 +3359,7 @@ local function draw_menu_window()
         end
         vise.ui.text(S.last_action)
         vise.ui.separator()
-        vise.ui.text("Setas navegam  |  Enter abre  |  Backspace volta  |  F4 fecha")
+        vise.ui.text("Setas navegam  |  Enter abre  |  Backspace/Insert volta  |  F4 fecha")
     end, {
         x = win_x,
         y = win_y,
@@ -3420,7 +3446,7 @@ end
 vise.on_tick(function(dt)
     if not S.tick_logged then
         S.tick_logged = true
-        log_now("tick rodando (MuseSound3D v5.1 — Fase 3.1)")
+        log_now("tick rodando (MuseSound3D v5.2 — Fase 3.2)")
         if S.hud_seen then
             log_now("on_hud rodando (overlay vivo)")
         end
@@ -3448,9 +3474,9 @@ vise.on_tick(function(dt)
             S.scroll = 1
             log_now("menu ABERTO (F4)")
             if S.native_ok then
-                log_now("trava de input ligada (setas no menu, WASD livre)")
+                log_now("trava de input ligada (setas + Enter no menu, WASD livre)")
             else
-                log_now("SEM trava de input (natives off) — setas chegam no jogo")
+                log_now("SEM trava de input (natives off) — setas/Enter chegam no jogo")
             end
         else
             log_now("menu FECHADO (F4)")
@@ -3462,7 +3488,12 @@ vise.on_tick(function(dt)
         -- de chamar, o jogo volta a receber input sozinho no próximo frame).
         lock_game_input()
 
-        -- Navegação em lista: setas sobem/descem, Enter abre, Backspace volta.
+        -- Navegação em lista: setas sobem/descem, Enter abre, Backspace
+        -- volta; Insert volta igual ao Backspace (v5.2, pedido do Juan).
+        -- Enter e Insert NÃO chegam no jogo: o Enter é travado pela
+        -- LOCK_CONTROLS (INPUT_FRONTEND_ACCEPT + INPUT_GAME_MENU_ACCEPT) e
+        -- o Insert não é um controle RAGE — ele só alterna o overlay do
+        -- núcleo, que não desenha nada sem o vise-menu.asi.
         if pressed("UP") then
             cur_entry().hl = cur_entry().hl - 1
             clamp_hl()
@@ -3483,6 +3514,11 @@ vise.on_tick(function(dt)
         if pressed("BACKSPACE") then
             if go_back() then
                 log_now("menu FECHADO (Backspace)")
+            end
+        end
+        if pressed("INSERT") then
+            if go_back() then
+                log_now("menu FECHADO (Insert)")
             end
         end
 
@@ -3550,4 +3586,4 @@ vise.on_unload(function(reason)
     log_now("descarregado (" .. tostring(reason) .. ")")
 end)
 
-log_now("MuseSound3D v5.1 carregado — Fase 3.1 (correções do teste) — aperte F4 no jogo")
+log_now("MuseSound3D v5.2 carregado — Fase 3.2 (Insert/Enter, porta-malas, LED) — aperte F4 no jogo")

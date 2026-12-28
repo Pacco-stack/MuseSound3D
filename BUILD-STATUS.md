@@ -8,13 +8,51 @@
 **a v0.3.0 mudou o protocolo para `ms3d:*`** (ver seção v0.3.0 abaixo)
 — `.asi` v0.3.0 só funciona com o `.luau` v5, e vice-versa.
 
-**Status: v0.3.1 source complete, NOT built, NOT tested in-game. Do not
+**Status: v0.3.2 source complete, NOT built, NOT tested in-game. Do not
 install this on Juan's PC yet — the Windows build + offline test
-(README-BUILD.md §2–3) must pass first. A v0.3.1 supersede a v0.3.0:
-subir o zip v0.3.1, não o v0.3.0.**
+(README-BUILD.md §2–3) must pass first. A v0.3.2 supersede a v0.3.1:
+subir o zip v0.3.2, não o v0.3.1.**
 **v0.1.1 was built via GitHub Actions and tested in-game by Juan
 (2026-12-27): Spotify plays from the box in the truck bed, no stutter,
 good quality ("ficou otimo"). The v0.2–v0.2.3 changes below are untested.**
+
+## v0.3.2 (2026-12-28) — Fase 3.2
+
+**Motivo:** o Juan testou o plugin v0.3.1 + `.luau` v5.1 no jogo (log
+`vise-ad78c93c.log`) e aprovou os 6 itens da v0.3.1 (sem reclamação),
+mas achou 4 problemas novos → plugin **0.3.2** + `.luau` **v5.2** (3.589
+linhas). Protocolo `ms3d:*` inalterado. Log:
+`MuseSound3DBox v0.3.2 start`. Artefato:
+`MuseSound3DBox-v0.3.2-windows-x64`.
+
+- **(1) Insert e Enter no menu (só .luau):** Insert volta no menu como
+  o Backspace; Enter só seleciona opções. A trava ganhou
+  `INPUT_FRONTEND_ACCEPT` + `INPUT_GAME_MENU_ACCEPT` (14 → 16
+  controles); `INPUT_ENTER` (tecla F) continua fora. Limite: o Insert
+  também alterna o overlay do núcleo, que não desenha nada sem o
+  `vise-menu.asi` — não dá para suprimir pelo `.luau`.
+- **(2) Porta-malas ao vivo (só .luau):** no modo Auto, o ramo
+  `bedOpen` lia o ângulo da tampa nunca (ratio forçado a 1) — agora lê
+  o ângulo AO VIVO da porta 5; sem leitura, mantém 1.
+- **(3) LED acompanha a caixa (só .luau):** `renderLED` soma a
+  velocidade da caixa × dt (1 quadro) a cada ponto de luz — a posição
+  lida no tick é de 1 quadro atrás.
+- **(4) Play do Spotify não iniciava (plugin):** carência de 5 s após
+  mandar o play (novos "play" não mandam outra tecla) + retry
+  automático no tick até 3 vezes + não manda a tecla se o Spotify nem
+  está rodando (abre o app e espera). Pausar/parar/troca de fonte
+  cancelam a espera.
+
+### How to test v0.3.2 (on Juan's PC, after a green Actions build)
+
+Install `.asi` + `.ini` in `plugins/`, `.luau` v5.2 in `scripts/`
+(replace BOTH). Log must start `MuseSound3DBox v0.3.2 start`. Testar:
+(1) Insert volta / Enter seleciona, nada chega no jogo, WASD livre;
+(2) tampa fecha sozinha ao dirigir → som abafa, abre → volta;
+(3) LED acompanha a caixa andando; (4) Spotify fechado → Tocar uma
+vez só → música começa sozinha em poucos segundos (log: "aguardando
+Spotify iniciar" / "tentando de novo (N/3)" / "audio detectado");
+Pausar no meio da espera não deixa o som voltar sozinho.
 
 ## v0.3.1 (2026-12-28) — correções do teste em jogo, Fase 3.1
 
