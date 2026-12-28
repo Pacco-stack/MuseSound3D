@@ -1,5 +1,5 @@
 // MuseSound3DBox — dsp.h
-// Spatial DSP: turns glmusic:car params into per-sample gain / muffling / pan.
+// Spatial DSP: turns ms3d:car params into per-sample gain / muffling / pan.
 // Adapted from:
 //   - TheBigRadVIo (GPL-3.0), src/spatial-radio/SpatialMix.h::spatialGain:
 //     inside -> {1,1}; outside -> gain (1 - d/35)^2, pan from the angle to
@@ -14,6 +14,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <vector>
@@ -45,20 +46,27 @@ public:
     void reset();
 
     // Processes `frames` of interleaved float stereo in place (48 kHz).
-    // `params` is the latest glmusic:car snapshot; `active` is false when
+    // `params` is the latest ms3d:car snapshot; `active` is false when
     // the box source is off (output is then silence, with a fade).
     // Returns true if any audible sample was produced.
     bool process(float* stereo, size_t frames, const CarParams& params, bool active);
 
-    // Current smoothed gain (0..1) — used by the watchdog / status log.
-    float current_gain() const { return gain_l_ + gain_r_ > 0.f ? (gain_l_ + gain_r_) * 0.5f : 0.f; }
+    // Current gain — power-preserving (0..~1.5): sqrt(gl^2 + gr^2) equals
+    // the base gain under the constant-power pan law, so the 10 s status
+    // line shows the real loudness instead of the mean of the two ears
+    // (which read low whenever the sound pans to one side — v0.3.1: the
+    // log showed 0.29-0.39 at 2 m inside, while the power gain was ~0.9).
+    // Used only by the status log (plugin.cpp).
+    float current_gain() const {
+        return std::sqrt(gain_l_ * gain_l_ + gain_r_ * gain_r_);
+    }
 
     // v0.2.1: user volume multiplier (menu 89 "Volume -" / 90 "Volume +"),
     // 0..1.5 in 0.1 steps, default 1.0. Multiplies radio_volume in
     // compute_targets. Persists while the plugin is loaded: reset() does
     // NOT touch it (activate/deactivate keep the user's volume); only a
     // fresh plugin init starts it at 1.0. Atomic: set from the tick thread
-    // (glmusic:car handler in plugin.cpp), read from the audio thread.
+    // (ms3d:cmd handler in plugin.cpp), read from the audio thread.
     float user_volume() const { return user_volume_.load(std::memory_order_acquire); }
     float adjust_user_volume(float delta) {
         float v = std::clamp(user_volume_.load(std::memory_order_acquire) + delta, 0.f, 1.5f);

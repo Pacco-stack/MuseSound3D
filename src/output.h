@@ -2,7 +2,7 @@
 // WinMM waveOut output, modelled on Custom Radio's SpotifyParkedOutput
 // (src/spotify_parked_output.hpp, GPL-3.0): 48 kHz stereo 16-bit PCM,
 // 480-frame (10 ms) blocks, 4 blocks, cold ramp 160 ms / warm ramp 40 ms.
-// GraveLivreMusic.asi uses the same WinMM waveOut* API for folder MP3s.
+// The v0.3.0 MP3 engine uses the same WinMM waveOut* API for folder MP3s.
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 

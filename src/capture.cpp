@@ -323,6 +323,13 @@ void SpotifyCapture::thread_main() {
             continue;
         }
         announced_no_spotify = false;
+        // v0.3.1: abaixa o Spotify no mixer ASSIM que o processo aparece.
+        // Antes o duck só acontecia dentro de open_loopback(), depois da
+        // ativação + Start() — nesse intervalo o Spotify tocava alto no
+        // aplicativo enquanto a caixa ficava muda ("só no aplicativo" no
+        // primeiro início). duck() é idempotente (volta se já abaixou); a
+        // chamada no fim de open_loopback() fica como reserva.
+        duck();
         if (log_) {
             char buf[96];
             snprintf(buf, sizeof buf, "capture: capturing Spotify's audio (process tree of pid %lu)",

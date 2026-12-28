@@ -15,7 +15,7 @@
 // This plugin does NOT hook the game wave player, does NOT clone a radio
 // station and does NOT read game-memory addresses (unlike vi_radio
 // inject.rs / setup.rs). Audio never passes through the cabin radio
-// emitter: capture -> ring -> DSP -> WinMM waveOut, like GraveLivreMusic.asi
+// emitter: capture -> ring -> DSP -> WinMM waveOut, like the v0.3.0 MP3 engine
 // does for folder MP3s. See PLAN.md §2.1.
 #pragma once
 
@@ -42,7 +42,11 @@ struct Config {
     float interior_volume = 1.0f;
     float exterior_volume = 1.0f;
     float radio_volume = 1.0f;         // master volume of the box output
-    float target_rms = 0.09f;          // RMS levelling target (0 = off)
+    float target_rms = 0.20f;          // RMS levelling target (0 = off)
+    // v0.3.1: era 0.09 — música masterizada (Spotify/MP3) tem RMS ~0.15-0.25,
+    // então o leveller prendia no clamp inferior 0.55 e abaixava tudo quase
+    // pela metade. Com 0.20 o norm fica ~1.0 em música normal e o clamp
+    // 0.55..1.45 só age em faixas muito fora do nível.
     float mixer_low = 0.0001f;         // Spotify mixer level while capturing (vi_radio V_LOW)
     int   log_level = 1;               // 0 = quiet, 1 = normal
     int   ring_ms = 600;               // ring capacity, ms of 48 kHz stereo (v0.1.1: was 300; absorbs capture jitter)
@@ -50,12 +54,10 @@ struct Config {
 };
 
 // ---------------------------------------------------------------------------
-// Spatial params, as emitted by GraveLivre.luau spatial() in glmusic:car.
+// Spatial params, as emitted by MuseSound3D.luau v5 spatial() in ms3d:car.
 // distance is in cm from the player to the box point (0,-1.9,0.35) of the car.
-// lid 0..100 (% open), pan -85..85, rear 0..100, cmd: 0 = update,
-// 4 = stop, 5..8 = folder modes 89..92, 9 = Spotify-box update:
-// the .luau marks Spotify frames with cmd 9 so this plugin can tell them
-// apart from folder-MP3 frames, which use cmd 0. See MuseSound3D.luau.)
+// lid 0..100 (% open), pan -85..85, rear 0..100. No cmd field anymore:
+// transport is a separate event (ms3d:cmd with named actions) since v0.3.0.
 // ---------------------------------------------------------------------------
 struct CarParams {
     int inside = 0;
@@ -63,7 +65,6 @@ struct CarParams {
     int lid_pct = 100;
     int pan = 0;
     int rear = 0;
-    int cmd = 0;
     std::chrono::steady_clock::time_point seen{};
 };
 
@@ -75,9 +76,7 @@ struct CarState {
     std::atomic<int> lid_pct{100};
     std::atomic<int> pan{0};
     std::atomic<int> rear{0};
-    std::atomic<int> cmd{0};
     std::atomic<long long> seen_ms{0};  // steady_clock ms since epoch
-    std::atomic<bool> active{false};    // Spotify box is the current source
 
     static long long now_ms() {
         return std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -91,7 +90,6 @@ struct CarState {
         p.lid_pct = lid_pct.load(std::memory_order_acquire);
         p.pan = pan.load(std::memory_order_acquire);
         p.rear = rear.load(std::memory_order_acquire);
-        p.cmd = cmd.load(std::memory_order_acquire);
         p.seen = std::chrono::steady_clock::time_point(
             std::chrono::milliseconds(seen_ms.load(std::memory_order_acquire)));
         return p;
@@ -102,7 +100,6 @@ struct CarState {
         lid_pct.store(p.lid_pct, std::memory_order_release);
         pan.store(p.pan, std::memory_order_release);
         rear.store(p.rear, std::memory_order_release);
-        cmd.store(p.cmd, std::memory_order_release);
         seen_ms.store(now_ms(), std::memory_order_release);
     }
 };

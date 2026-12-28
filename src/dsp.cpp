@@ -8,7 +8,7 @@
 namespace glsb {
 namespace {
 
-// Map glmusic:car -> DSP targets (PLAN.md §2.3).
+// Map ms3d:car -> DSP targets (PLAN.md §2.3).
 //   v0.2.2: ONE gain law for inside and outside — distance falloff
 //   (1 - d/range)^2 with constant-power pan. Before, inside was a flat
 //   interior_volume (1.0) while outside fell with distance, so getting

@@ -1,8 +1,8 @@
 // MuseSound3DBox — beat.h / beat.cpp
-// Bass envelope for glmusic:beat, so GraveLivre.luau folderBeat() pulses
+// Bass envelope for ms3d:beat, so MuseSound3D.luau folderBeat() pulses
 // the box cone/LEDs in time with the Spotify audio that is actually going
 // to the box (same PCM, so the pulse cannot drift from the sound — PLAN §3).
-// Format (PLAN.md §2.3, as GraveLivreMusic.asi emits it):
+// Format (PLAN.md §2.3, as the old folder player emitted it):
 //   {"bass":0..10000,"wave":0..20000}
 //   bass  = low-passed (~120 Hz) peak * 10000   (folderBeat: peak = bass/10000)
 //   wave  = mono sample * 10000 + 10000        (folderBeat: (wave-10000)/10000)
