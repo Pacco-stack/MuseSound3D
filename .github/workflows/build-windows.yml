@@ -150,7 +150,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: MuseSound3DBox-v0.3.1-offline-logs
+          name: MuseSound3DBox-v0.3.2-offline-logs
           if-no-files-found: warn
           path: |
             build/Release/MuseSound3DBox.log
@@ -161,7 +161,7 @@ jobs:
       - name: Upload test package (.asi + .ini + .luau v5.1)
         uses: actions/upload-artifact@v4
         with:
-          name: MuseSound3DBox-v0.3.1-windows-x64
+          name: MuseSound3DBox-v0.3.2-windows-x64
           if-no-files-found: error
           path: |
             build/Release/MuseSound3DBox.asi
