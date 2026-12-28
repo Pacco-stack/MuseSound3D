@@ -1,7 +1,6 @@
--- MuseSound3D.luau — v5.10 (Fase 3.11: mouse funciona no menu — o plugin
--- manda Insert+F6 ao abrir/fechar: o Insert liga o overlay do núcleo e
--- os cliques chegam ao ImGui; navegação por teclado DESLIGADA, só mouse.
--- Trava de input INTACTA, igual à v5.3)
+-- MuseSound3D.luau — v5.11 (Fase 3.12: painel ESTÁTICO (no_move) +
+-- rolagem NATIVA do ImGui (sem o limite manual de 9 linhas) + debounce
+-- do F4 (ciclos abre/fecha do teste v5.10); trava igual à v5.3)
 --
 -- MOD NOVO, SOMENTE SOM (sem suspensão a ar — ArLivre fora do escopo, por
 -- decisão do Juan, 2026-12-27). Baseado no GraveLivre.luau do Livre Auto
@@ -65,7 +64,7 @@
 -- futuro desencontro de formato ser diagnosticável numa só linha.
 -- Rodapé do menu atualizado para v5.9 (ainda dizia "v5.3 — Fase 3.3").
 --
--- FASE 3.11 (esta versão): o MOUSE funciona no menu + navegação por
+-- FASE 3.11: o MOUSE funciona no menu + navegação por
 -- teclado DESLIGADA (pedido do Juan, 2026-12-28 19:04 — palavras dele:
 -- "o intuito de abrir o f4 e ativar o mouse com o f6 deu certo, porem
 -- com o mouse nao consigo abrir nenhuma opção do menu ... eu quero que
@@ -106,6 +105,59 @@
 -- cliques por 6 ticks (~200 ms), então o 2º clique de um duplo não
 -- cai no "Voltar" da página nova. Trava de input INTACTA (tópico 2
 -- fora de escopo).
+--
+-- FASE 3.12 (esta versão): correções do teste em jogo da v5.10 (log
+-- vise-2afe10dd.log, 924 linhas, 2026-12-28): o mouse FUNCIONOU (abriu
+-- as abas, Tocar/Pausar pelo clique, volume 80%, underruns 0), mas o
+-- Juan achou 3 bugs — "o mouse esta segurando o painel e o movendo"
+-- (repetido 4x), conteúdo sem caber, e bugs ao abrir/fechar o menu.
+-- (1) PAINEL ESTÁTICO. CAUSA RAIZ (provada no fonte do VISE): o
+-- bridge_begin_window (core/src/dx12_imgui_overlay.cpp) aplica
+-- SetNextWindowPos/SetNextWindowSize só com ImGuiCond_FirstUseEver e
+-- o .luau não passava nenhuma flag — sem NoMove, a janela ImGui é
+-- arrastável pela barra de título por padrão, e o arrastar fica valendo
+-- na sessão (o host NÃO salva imgui.ini: io.IniFilename = nullptr, por
+-- isso a posição volta a (24,24) a cada jogo — o arrastar só vive
+-- dentro da sessão). FIX: vise.ui.window agora recebe no_move = true
+-- e no_resize = true (a opção existe em vise.ui: plugins/luau/src/
+-- plugin.cpp lê "no_move"/"no_resize" e o bridge mapeia para
+-- ImGuiWindowFlags_NoMove/NoResize). A janela fica cravada em (24,24).
+-- (2) ROLAGEM. CAUSA (provada no código): a janela tem 520×560 fixos e
+-- o draw limitava as linhas a 9 visíveis (janela manual com S.scroll),
+-- com "^ mais acima"/"v mais abaixo" só como TEXTO — com o teclado
+-- desligado na v5.10, NADA movia o hl/scroll, então as linhas além da
+-- 9ª (ex.: "Adicionar", 40 modelos) eram INALCANÇÁVEIS pelo mouse.
+-- FIX: o limite manual saiu — o draw desenha TODAS as linhas e o
+-- ImGui mostra a barra de rolagem NATIVA da janela (a rolagem do mouse
+-- chega pelo mesmo WndProc que os cliques: dx12_imgui_overlay.cpp
+-- entrega WM_MOUSEWHEEL ao ImGui_ImplWin32_WndProcHandler quando o
+-- overlay está visível — mesmo portão do clique, provado na v0.3.11).
+-- Escolha documentada: rolagem nativa, NÃO auto_resize (a flag existe,
+-- mas a janela cresceria a cada página e em listas de 40 linhas
+-- estouraria a tela; e sem child no vise.ui não dá para fixar o rodapé
+-- fora da rolagem — o rodapé agora rola junto com a lista, no fim do
+-- conteúdo). S.scroll removido (não é mais lido em lugar nenhum).
+-- (3) ABRE/FECHA RÁPIDO (log, linhas 884-888 e 899-903: abriu e fechou
+-- com 1-2 ticks de diferença, 3x). CAUSA — O QUE É PROVADO: o detector
+-- just_pressed É borda de subida amostrada 1x por tick (VISE
+-- plugins/luau/src/plugin.cpp: just_pressed + pump em Script::tick, e
+-- GetAsyncKeyState bit 0x8000 em input_keys.cpp) — UM aperto físico dá
+-- UMA borda; só há UM call site (o toggle do tick) e UMA instância (um
+-- só "carregado" no log); a string "menu FECHADO (F4)" só existe no
+-- ramo do F4 (o go_back() na raiz fecha em SILÊNCIO, sem log) — logo
+-- os ciclos são DUAS bordas de F4 com ~40-75 ms de diferença. O QUE
+-- NÃO DÁ PARA PROVAR NO LOG (sem timestamps): se a 2ª borda foi bounce
+-- da tecla, duplo aperto do Juan, ou um 2º F4 sintético de fora (AHK
+-- rodando? Kerosene? o log não mostra). FIX (defesa em profundidade,
+-- seguro): debounce de 8 ticks (~300 ms) no toggle do F4 — mata o
+-- bounce e o duplo aperto acidental, sem atrapalhar o uso deliberado
+-- (ninguém abre+fecha de propósito em <300 ms) — + DIAGNÓSTICO: o log
+-- agora traz o tick de cada abrir/fechar e a duração em ticks ("menu
+-- FECHADO (F4) apos N ticks aberto") e cada F4 ignorado pelo debounce
+-- ("F4 ignorado (debounce: N ticks ...)"). Se o próximo log mostrar
+-- fechamento com 1-2 ticks APESAR do debounce, o toggle não vem do F4
+-- e a investigação vai para go_back()/handler duplicado. Trava de input
+-- INTACTA (tópico 2 fora de escopo).
 --
 -- FASE 3.9: o bind F4→F6 vive DENTRO do mod — sem
 -- AutoHotkey (pedido do Juan, 2026-12-28). O F6 do VISE libera o cursor
@@ -355,7 +407,6 @@ local S = {
     -- O topo é a página atual; voltar tira o topo e restaura a seleção
     -- da página anterior (onde o jogador estava).
     stack = { { page = "root", hl = 1 } },
-    scroll = 1,             -- primeira linha visível (rolagem da lista)
     fonte = "pasta",        -- fonte ativa (Pendrive ou Spotify, por escolha no menu; a detecção automática saiu na v5.3)
     volume = 100,           -- 0..150 (igual ao v0.2.1 do plugin SpotifyBox)
     vol_applied = 100,      -- volume já enviado ao player/plugin (o tick alcança S.volume em passos de 10)
@@ -381,7 +432,7 @@ local S = {
     confirmLeft = 0,        -- janela de confirmação de exclusão (s)
     detectTimer = 0,        -- (v5.3: sem uso — a detecção automática saiu)
     ver = "?",              -- versão do VISE (preenchida na carga)
-    last_action = "MuseSound3D v5.10 — Fase 3.11. Clique numa opção.",
+    last_action = "MuseSound3D v5.11 — Fase 3.12. Clique numa opção.",
     ui_available = false,
     hud_seen = false,
     hud_window_failed = false,  -- janela no on_hud deu erro (testar no PC)
@@ -3284,7 +3335,6 @@ end
 -- ("Voltar") da página nova: é o conserto do "abrindo e voltando".
 push_page = function(page)
     table.insert(S.stack, { page = page, hl = 1 })
-    S.scroll = 1
     S.nav_lock_until = (S.tick_n or 0) + 6
     qlog("lista: " .. (PAGE_TITLE[page] or page))
 end
@@ -3294,7 +3344,6 @@ end
 go_back = function()
     if #S.stack > 1 then
         table.remove(S.stack)
-        S.scroll = 1
         clamp_hl()
         S.nav_lock_until = (S.tick_n or 0) + 6
         return false
@@ -3411,35 +3460,15 @@ local function draw_menu_window()
         local rows = rows_for_page(cur_page())
         clamp_hl()
         local hl = cur_entry().hl
-        -- Janela de linhas visíveis (9): mantém a seleção sempre na tela.
-        local total_rows = #rows
-        local first, last
-        if total_rows <= 9 then
-            first, last = 1, total_rows
-        else
-            first = S.scroll
-            if hl < first then
-                first = hl
-            end
-            if hl > first + 8 then
-                first = hl - 8
-            end
-            if first < 1 then
-                first = 1
-            end
-            if first > total_rows - 8 then
-                first = total_rows - 8
-            end
-            S.scroll = first
-            last = math.min(total_rows, first + 8)
-        end
-
-        -- Indicador de rolagem para cima.
-        if first > 1 then
-            vise.ui.text("   ^ mais acima")
-        end
-
-        for i = first, last do
+        -- v5.11: SEM limite manual de linhas — o draw desenha TODAS as
+        -- linhas e o ImGui mostra a barra de rolagem NATIVA da janela
+        -- (a rolagem do mouse chega pelo mesmo WndProc que os cliques).
+        -- O limite antigo (9 linhas visíveis + S.scroll + "^ mais acima"/
+        -- "v mais abaixo" como texto) deixava as linhas além da 9ª
+        -- INALCANÇÁVEIS pelo mouse com o teclado desligado (nada movia
+        -- o hl/scroll) — ex.: "Adicionar" tem 40 modelos. O rodapé
+        -- (status) agora fica no fim do conteúdo rolável.
+        for i = 1, #rows do
             local row = rows[i]
             local selected = (i == hl)
             local prefix = selected and "> " or "   "
@@ -3506,11 +3535,6 @@ local function draw_menu_window()
             end
         end
 
-        -- Indicador de rolagem para baixo.
-        if last < #rows then
-            vise.ui.text("   v mais abaixo")
-        end
-
         vise.ui.separator()
         -- Status (só leitura do estado local).
         -- v5.6: estado REAL (box_sounding); S.playing só como fallback.
@@ -3543,6 +3567,10 @@ local function draw_menu_window()
         w = win_w,
         h = win_h,
         bg = THEME.window_bg,
+        -- v5.11: painel ESTÁTICO — sem arrastar nem redimensionar (o
+        -- mouse segurava o painel e o movia; ver o cabeçalho, FASE 3.12).
+        no_move = true,
+        no_resize = true,
     })
 
     if font_pushed then
@@ -3623,7 +3651,7 @@ vise.on_tick(function(dt)
     S.tick_n = (S.tick_n or 0) + 1
     if not S.tick_logged then
         S.tick_logged = true
-        log_now("tick rodando (MuseSound3D v5.10 — Fase 3.11)")
+        log_now("tick rodando (MuseSound3D v5.11 — Fase 3.12)")
         if S.hud_seen then
             log_now("on_hud rodando (overlay vivo)")
         end
@@ -3643,20 +3671,35 @@ vise.on_tick(function(dt)
 
     -- F4 abre/fecha (tecla do Juan; teclado 60% tem F4). NÃO mexer — o log
     -- do teste 2026-12-27 02:17 provou que abre e fecha 3 vezes com F4.
+    -- v5.11: DEBOUNCE de 8 ticks (~300 ms) — o teste da v5.10 (log
+    -- vise-2afe10dd.log, linhas 884-888 e 899-903) mostrou 3 ciclos
+    -- abre/fecha com 1-2 ticks de diferença. O just_pressed É borda de
+    -- subida (1 aperto = 1 borda; ver o cabeçalho, FASE 3.12), então os
+    -- ciclos são DUAS bordas de F4 com ~40-75 ms: bounce ou duplo
+    -- aperto. O debounce mata as duas causas; o log agora traz o tick
+    -- de cada abrir/fechar e a duração em ticks, para o próximo teste
+    -- provar a fonte se o sintoma voltar APESAR do debounce.
     if pressed("F4") then
-        S.menu_open = not S.menu_open
-        if S.menu_open then
-            -- Volta sempre para a lista principal ao abrir.
-            S.stack = { { page = "root", hl = 1 } }
-            S.scroll = 1
-            log_now("menu ABERTO (F4)")
-            if S.native_ok then
-                log_now("trava de input ligada (setas + Enter + Backspace no menu, WASD livre)")
-            else
-                log_now("SEM trava de input (natives off) — setas/Enter chegam no jogo")
-            end
+        local since_toggle = (S.tick_n or 0) - (S.f4_last_toggle_tick or -100000)
+        if since_toggle < 8 then
+            log_now("F4 ignorado (debounce: " .. since_toggle .. " ticks apos o ultimo toggle)")
         else
-            log_now("menu FECHADO (F4)")
+            S.f4_last_toggle_tick = S.tick_n
+            S.menu_open = not S.menu_open
+            if S.menu_open then
+                S.f4_open_tick = S.tick_n
+                -- Volta sempre para a lista principal ao abrir.
+                S.stack = { { page = "root", hl = 1 } }
+                log_now("menu ABERTO (F4) tick=" .. tostring(S.tick_n))
+                if S.native_ok then
+                    log_now("trava de input ligada (setas + Enter + Backspace no menu, WASD livre)")
+                else
+                    log_now("SEM trava de input (natives off) — setas/Enter chegam no jogo")
+                end
+            else
+                local open_ticks = (S.tick_n or 0) - (S.f4_open_tick or S.tick_n)
+                log_now("menu FECHADO (F4) apos " .. open_ticks .. " ticks aberto")
+            end
         end
     end
 
@@ -3738,4 +3781,4 @@ vise.on_unload(function(reason)
     log_now("descarregado (" .. tostring(reason) .. ")")
 end)
 
-log_now("MuseSound3D v5.10 carregado — Fase 3.11 (mouse no menu via Insert+F6; teclado desligado, só F4; trava igual à v5.3) — aperte F4 no jogo")
+log_now("MuseSound3D v5.11 carregado — Fase 3.12 (painel estatico + rolagem nativa + debounce do F4; teclado desligado, só F4; trava igual à v5.3) — aperte F4 no jogo")
