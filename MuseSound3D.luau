@@ -1,8 +1,7 @@
--- MuseSound3D.luau — v5.9 (Fase 3.10: conserto do bind F4→F6 — o emit
--- de ms3d:menu agora passa TABELA, não string JSON: a v5.8 emitia
--- '{"open":1}' em string e o host entregava o literal escapado, que o
--- plugin rejeitava sempre; o plugin 0.3.10 manda o F6 via SendInput ao
--- abrir/fechar o menu. Trava de input INTACTA, igual à v5.3)
+-- MuseSound3D.luau — v5.10 (Fase 3.11: mouse funciona no menu — o plugin
+-- manda Insert+F6 ao abrir/fechar: o Insert liga o overlay do núcleo e
+-- os cliques chegam ao ImGui; navegação por teclado DESLIGADA, só mouse.
+-- Trava de input INTACTA, igual à v5.3)
 --
 -- MOD NOVO, SOMENTE SOM (sem suspensão a ar — ArLivre fora do escopo, por
 -- decisão do Juan, 2026-12-27). Baseado no GraveLivre.luau do Livre Auto
@@ -65,6 +64,48 @@
 -- cru (truncado, ~80 caracteres) quando rejeitar um ms3d:menu, para um
 -- futuro desencontro de formato ser diagnosticável numa só linha.
 -- Rodapé do menu atualizado para v5.9 (ainda dizia "v5.3 — Fase 3.3").
+--
+-- FASE 3.11 (esta versão): o MOUSE funciona no menu + navegação por
+-- teclado DESLIGADA (pedido do Juan, 2026-12-28 19:04 — palavras dele:
+-- "o intuito de abrir o f4 e ativar o mouse com o f6 deu certo, porem
+-- com o mouse nao consigo abrir nenhuma opção do menu ... eu quero que
+-- arrume o mouse para abrir as opções e desative a navegação com as
+-- seta, enter e backspace").
+-- CAUSA RAIZ DO CLIQUE (provada no fonte do VISE, core/src/
+-- dx12_imgui_overlay.cpp): o WndProc do overlay só entrega as mensagens
+-- do mouse ao ImGui quando o overlay do núcleo está VISÍVEL
+-- (visible_); a janela do F4 é desenhada no on_hud TODO frame, mas o
+-- visible_ só muda com Insert/F2 (toggle_visible) — o F4 não toca nele
+-- e o F6 só solta o cursor do runner. Sem visible_, o WM_LBUTTONDOWN
+-- nunca chega ao ImGui, io.MouseDown fica falso e vise.ui.button()
+-- nunca dispara. FIX: o plugin 0.3.11 manda Insert (0x2D, tecla
+-- estendida) + F6 ao abrir e ao fechar (ms3d:menu, mesmo emit em tabela
+-- da v5.9) — o Insert liga/desliga o overlay do núcleo e os cliques
+-- passam a chegar. Sem janela de status extra: o overlay do núcleo é
+-- configurado com use_default_window=false (core_dll.cpp). O Insert é
+-- SEGURO aqui: o reload_key do ViceHook no PC do Juan é Scroll Lock
+-- (ViceHook.ini: reload_key=145), não Insert; e o Insert físico virou
+-- tecla RESERVADA do plugin — não aperte Insert com o menu aberto, ou
+-- o clique desliga (aperte de novo para religar). Se o clique parar,
+-- F4 fecha + F4 abre ressincroniza (o plugin manda Insert a cada
+-- transição). O caminho on_menu (abrir por Insert) foi REMOVIDO: sem o
+-- F6 do plugin o cursor ficava preso no centro e o menu por Insert era
+-- uma armadilha (visível, sem clique, sem teclado).
+-- "ABRINDO E VOLTANDO" (mesmo pedido): toda sub-página começa com a
+-- linha 1 = "Voltar" (back_row) e push_page põe hl=1 — então, se UM
+-- aperto gerasse DUAS ativações, a 1ª abria a página e a 2ª ativava o
+-- "Voltar". O defeito ESTRUTURAL é provado no código: o tick checava
+-- DUAS fontes independentes sem deduplicar (teclado ENTER + pad A), e
+-- nada impedia a 2ª ativação de cair na página nova. A 2ª fonte mais
+-- provável é o pad A (a tabela do vise-mnk mapeia Enter→A, e o
+-- poll do pad lê XInput/SDL/GameInput — o runner pode alimentar um
+-- pad virtual; não dá para provar daqui qual fonte disparou no teste).
+-- FIX em duas camadas, independente da fonte: (1) teclado e controle
+-- DESLIGADOS no menu (só F4 fica) — não há mais segunda fonte de
+-- ativação; (2) cooldown de clique: push_page/go_back travam os
+-- cliques por 6 ticks (~200 ms), então o 2º clique de um duplo não
+-- cai no "Voltar" da página nova. Trava de input INTACTA (tópico 2
+-- fora de escopo).
 --
 -- FASE 3.9: o bind F4→F6 vive DENTRO do mod — sem
 -- AutoHotkey (pedido do Juan, 2026-12-28). O F6 do VISE libera o cursor
@@ -340,11 +381,10 @@ local S = {
     confirmLeft = 0,        -- janela de confirmação de exclusão (s)
     detectTimer = 0,        -- (v5.3: sem uso — a detecção automática saiu)
     ver = "?",              -- versão do VISE (preenchida na carga)
-    last_action = "MuseSound3D v5.9 — Fase 3.10. Escolha uma seção.",
+    last_action = "MuseSound3D v5.10 — Fase 3.11. Clique numa opção.",
     ui_available = false,
     hud_seen = false,
     hud_window_failed = false,  -- janela no on_hud deu erro (testar no PC)
-    menu_via_core = false,      -- janela aberta pelo Insert (on_menu)
     font_id = nil,
     tick_logged = false,
     input_checked = false,
@@ -3239,9 +3279,13 @@ local function clamp_hl()
 end
 
 -- Entra numa sub-página (empilha; seleção começa na linha 1).
+-- v5.10: trava os cliques por 6 ticks (~200 ms) — o 2º clique de um
+-- duplo (ou a 2ª ativação do mesmo aperto) não pode cair na linha 1
+-- ("Voltar") da página nova: é o conserto do "abrindo e voltando".
 push_page = function(page)
     table.insert(S.stack, { page = page, hl = 1 })
     S.scroll = 1
+    S.nav_lock_until = (S.tick_n or 0) + 6
     qlog("lista: " .. (PAGE_TITLE[page] or page))
 end
 
@@ -3252,6 +3296,7 @@ go_back = function()
         table.remove(S.stack)
         S.scroll = 1
         clamp_hl()
+        S.nav_lock_until = (S.tick_n or 0) + 6
         return false
     end
     S.menu_open = false
@@ -3289,33 +3334,6 @@ local function activate_row()
 end
 
 -- Ajusta a linha selecionada com seta esquerda/direita. dir = +1/-1.
-local function adjust_row(dir)
-    local rows = rows_for_page(cur_page())
-    local row = rows[cur_entry().hl]
-    if not row then
-        return
-    end
-    if row.kind == "slider_f" or row.kind == "slider_i" then
-        local v = S[row.field] + row.step * dir
-        if v < row.min then
-            v = row.min
-        elseif v > row.max then
-            v = row.max
-        end
-        if row.kind == "slider_i" then
-            v = math.floor(v)
-        end
-        S[row.field] = v
-        if row.field == "pos_x" or row.field == "pos_y" or row.field == "pos_z"
-            or row.field == "rot" or row.field == "rx" or row.field == "ry" then
-            S.pos_dirty = true
-        end
-        save_later()
-    elseif row.kind == "choice" then
-        S[row.field] = ((S[row.field] - 1 + dir) % #row.options) + 1
-    end
-end
-
 -- Trava de input: bloqueia os controles do jogo enquanto o menu está
 -- aberto. Frame-scoped (PAD::DISABLE_CONTROL_ACTION só vale no frame em
 -- que é chamado) — por isso roda TODO tick com o menu aberto; quando o
@@ -3341,10 +3359,20 @@ end
 
 
 -- ---------------------------------------------------------------------------
--- Desenho da janela (chamado do on_hud com F4, e do on_menu com Insert)
+-- Desenho da janela (chamado do on_hud com F4).
 -- Só lê estado e marca flags — nunca chama natives nem vise.log aqui.
 -- Mouse: UM clique na linha seleciona E abre/executa (estilo Livre Auto).
+-- v5.10: o clique SÓ funciona porque o plugin manda Insert ao abrir o
+-- menu (o Insert liga o overlay do núcleo e o WndProc passa a entregar
+-- as mensagens do mouse ao ImGui — sem ele o botão nunca dispara; ver
+-- o cabeçalho, FASE 3.11). click_ok(): trava os cliques por 6 ticks
+-- depois de trocar de página (push_page/go_back) — o 2º clique de um
+-- duplo não cai no "Voltar" da página nova ("abrindo e voltando").
 -- ---------------------------------------------------------------------------
+local function click_ok()
+    return (S.tick_n or 0) >= (S.nav_lock_until or 0)
+end
+
 local function draw_menu_window()
     local vw, vh = vise.ui.viewport_size()
     local win_w, win_h = 520, 560
@@ -3428,14 +3456,14 @@ local function draw_menu_window()
                 end
                 if selected then
                     vise.ui.push_color("button", THEME.accent[1], THEME.accent[2], THEME.accent[3], 0.45)
-                    if vise.ui.button(full) then
+                    if vise.ui.button(full) and click_ok() then
                         -- Clique = selecionar + ativar (um clique só abre).
                         cur_entry().hl = i
                         activate_row()
                     end
                     vise.ui.pop_color(1)
                 else
-                    if vise.ui.button(full) then
+                    if vise.ui.button(full) and click_ok() then
                         cur_entry().hl = i
                         activate_row()
                     end
@@ -3447,7 +3475,7 @@ local function draw_menu_window()
                 end
             elseif row.kind == "toggle" then
                 local next_val, changed = vise.ui.checkbox(label, S[row.field])
-                if changed then
+                if changed and click_ok() then
                     cur_entry().hl = i
                     S[row.field] = next_val
                     S.last_action = row.label .. ": " .. (next_val and "ligado" or "desligado")
@@ -3457,7 +3485,7 @@ local function draw_menu_window()
                 end
             elseif row.kind == "slider_f" then
                 local next_val, changed = vise.ui.slider_float(label, S[row.field], row.min, row.max)
-                if changed then
+                if changed and click_ok() then
                     cur_entry().hl = i
                     S[row.field] = next_val
                     if row.field == "pos_x" or row.field == "pos_y" or row.field == "pos_z"
@@ -3467,7 +3495,7 @@ local function draw_menu_window()
                 end
             elseif row.kind == "slider_i" then
                 local next_val, changed = vise.ui.slider_int(label, S[row.field], row.min, row.max)
-                if changed then
+                if changed and click_ok() then
                     cur_entry().hl = i
                     S[row.field] = next_val
                     if row.field == "pos_x" or row.field == "pos_y" or row.field == "pos_z"
@@ -3508,7 +3536,7 @@ local function draw_menu_window()
         end
         vise.ui.text(S.last_action)
         vise.ui.separator()
-        vise.ui.text("Setas navegam  |  Enter abre  |  Backspace/Insert volta  |  F4 fecha")
+        vise.ui.text("Clique abre  |  F4 fecha")
     end, {
         x = win_x,
         y = win_y,
@@ -3534,40 +3562,46 @@ vise.ui.on_hud(function()
         vise.ui.draw_rect(16, 16, 330, 46, 0.03, 0.10, 0.16, 0.85, 6.0)
         vise.ui.draw_rect(16, 16, 5, 46, 0.15, 0.75, 0.80, 1.0, 2.0)
         vise.ui.draw_text(30, 24, "MuseSound3D  |  F4 abre o menu", 0.92, 0.95, 0.97, 1.0, S.font_id)
-        vise.ui.draw_text(30, 42, "Fonte: " .. FONTE_NOME[S.fonte] .. "  •  Insert abre o overlay",
+        vise.ui.draw_text(30, 42, "Fonte: " .. FONTE_NOME[S.fonte],
             0.55, 0.65, 0.70, 1.0, S.font_id)
         end
         return
     end
     -- Menu aberto pelo F4: a janela é desenhada aqui, em todo frame.
-    -- ATENÇÃO — ponto a verificar no teste: os exemplos do VISE desenham
-    -- a janela só no on_menu (overlay aberto). Se botões/cliques não
-    -- responderem aqui, o teste vai mostrar — use o Insert como reserva.
+    -- v5.10: os cliques funcionam aqui porque o plugin manda Insert ao
+    -- abrir o menu (o Insert liga o overlay do núcleo e o WndProc passa
+    -- a entregar o mouse ao ImGui — ver o cabeçalho, FASE 3.11). Antes
+    -- da v5.10 o clique não chegava e o Insert era a reserva; agora o
+    -- Insert é tecla RESERVADA do plugin — não aperte Insert à toa.
     local ok, err = pcall(draw_menu_window)
     if not ok and not S.hud_window_failed then
         S.hud_window_failed = true
-        qlog("janela no HUD falhou (" .. tostring(err) .. ") — use Insert")
+        qlog("janela no HUD falhou (" .. tostring(err) .. ")")
     end
 end)
 
 -- ---------------------------------------------------------------------------
--- Caminho reserva: overlay do núcleo aberto com Insert desenha a janela
--- quando o menu NÃO foi aberto pelo F4 (evita desenhar duas vezes).
+-- on_menu: DESLIGADO na v5.10. Antes ele desenhava a janela quando o menu
+-- era aberto pelo Insert (overlay do núcleo) sem o F4 — mas sem o F6 do
+-- plugin o cursor ficava preso no centro e o menu por Insert era uma
+-- armadilha (visível, sem clique e sem teclado). O Insert agora é tecla
+-- RESERVADA do plugin (liga/desliga o overlay do núcleo a cada
+-- abrir/fechar do F4); o menu só abre por F4. O callback continua
+-- registrado e retorna na hora, para o host não desenhar nada aqui.
 -- ---------------------------------------------------------------------------
 vise.ui.on_menu(function()
-    if S.menu_open then
-        return
-    end
-    S.menu_via_core = true
-    local ok, err = pcall(draw_menu_window)
-    if not ok then
-        qlog("janela no overlay falhou (" .. tostring(err) .. ")")
-    end
+    return
 end)
 
 -- ---------------------------------------------------------------------------
--- Tick: F4, navegação por teclado/controle, flush do log, saves.
--- Natives não são chamadas aqui nesta fase (o esqueleto não usa nenhuma).
+-- Tick: F4 abre/fecha, flush do log, saves.
+-- v5.10: NÃO há mais navegação por teclado nem por controle no menu —
+-- só o MOUSE navega (pedido do Juan, 2026-12-28). Setas, Enter,
+-- Backspace, Insert e D-pad/A/B não fazem nada aqui; o F4 continua
+-- abrindo/fechando. O Insert é tecla RESERVADA do plugin (liga/desliga
+-- o overlay do núcleo) e NÃO pode ser lido como "voltar" — o Insert
+-- sintético que o plugin manda ao abrir fecharia o menu na hora.
+-- Natives só aqui, nunca em callback de UI.
 -- ---------------------------------------------------------------------------
 local function pressed(name)
     if not vise.input or not vise.input.just_pressed then
@@ -3577,25 +3611,19 @@ local function pressed(name)
     return ok and v == true
 end
 
-local function pad_pressed(name)
-    if not vise.input or not vise.input.pad_just_pressed then
-        return false
-    end
-    local ok, v = pcall(vise.input.pad_just_pressed, name)
-    return ok and v == true
-end
-
 
 -- ---------------------------------------------------------------------------
--- Tick: F4, navegação por teclado/controle, flush do log, saves — e a
+-- Tick: F4 abre/fecha, flush do log, saves — e a
 -- LÓGICA DE VERDADE (update), que roda com o menu aberto OU fechado, como
 -- no v3 (a música continua tocando e as caixas continuam pulsando com o
 -- menu fechado). Natives só aqui, nunca em callback de UI.
 -- ---------------------------------------------------------------------------
 vise.on_tick(function(dt)
+    -- Contador de ticks (base do cooldown de clique do draw: 6 ticks).
+    S.tick_n = (S.tick_n or 0) + 1
     if not S.tick_logged then
         S.tick_logged = true
-        log_now("tick rodando (MuseSound3D v5.9 — Fase 3.10)")
+        log_now("tick rodando (MuseSound3D v5.10 — Fase 3.11)")
         if S.hud_seen then
             log_now("on_hud rodando (overlay vivo)")
         end
@@ -3635,74 +3663,28 @@ vise.on_tick(function(dt)
     if S.menu_open then
         -- Trava de input: todo tick com o menu aberto (frame-scoped — parou
         -- de chamar, o jogo volta a receber input sozinho no próximo frame).
+        -- INTACTA (tópico 2 fora de escopo): o jogo continua sem receber
+        -- setas/Enter/Backspace enquanto o menu está aberto.
         lock_game_input()
 
-        -- Navegação em lista: setas sobem/descem, Enter abre, Backspace
-        -- volta; Insert volta igual ao Backspace (v5.2, pedido do Juan).
-        -- Enter e Insert NÃO chegam no jogo: o Enter é travado pela
-        -- LOCK_CONTROLS (INPUT_FRONTEND_ACCEPT + INPUT_GAME_MENU_ACCEPT) e
-        -- o Insert não é um controle RAGE — ele só alterna o overlay do
-        -- núcleo, que não desenha nada sem o vise-menu.asi.
-        if pressed("UP") then
-            cur_entry().hl = cur_entry().hl - 1
-            clamp_hl()
-        end
-        if pressed("DOWN") then
-            cur_entry().hl = cur_entry().hl + 1
-            clamp_hl()
-        end
-        if pressed("LEFT") then
-            adjust_row(-1)
-        end
-        if pressed("RIGHT") then
-            adjust_row(1)
-        end
-        if pressed("ENTER") then
-            activate_row()
-        end
-        if pressed("BACKSPACE") then
-            if go_back() then
-                log_now("menu FECHADO (Backspace)")
-            end
-        end
-        if pressed("INSERT") then
-            if go_back() then
-                log_now("menu FECHADO (Insert)")
-            end
-        end
-
-        -- Navegação por controle (D-pad + A/B).
-        if pad_pressed("DPAD_UP") then
-            cur_entry().hl = cur_entry().hl - 1
-            clamp_hl()
-        end
-        if pad_pressed("DPAD_DOWN") then
-            cur_entry().hl = cur_entry().hl + 1
-            clamp_hl()
-        end
-        if pad_pressed("DPAD_LEFT") then
-            adjust_row(-1)
-        end
-        if pad_pressed("DPAD_RIGHT") then
-            adjust_row(1)
-        end
-        if pad_pressed("A") then
-            activate_row()
-        end
-        if pad_pressed("B") then
-            if go_back() then
-                log_now("menu FECHADO (B)")
-            end
-        end
+        -- v5.10: SEM navegação por teclado ou controle dentro do menu —
+        -- só o MOUSE navega (pedido do Juan). Setas, Enter, Backspace,
+        -- Insert e D-pad/A/B não fazem nada aqui. O F4 (acima) continua
+        -- abrindo/fechando — é a única tecla do menu. O Insert NÃO pode
+        -- ser lido aqui: o plugin manda Insert sintético a cada abrir/
+        -- fechar para ligar o overlay do núcleo, e ler esse Insert como
+        -- "voltar" fecharia o menu na hora (go_back no mesmo tick).
     end
 
-    -- v5.9: avisa o plugin quando o menu abre/fecha (bind F4→F6 no lado
-    -- do plugin, ms3d:menu) — detector de transição, um só lugar: cobre
-    -- o toggle do F4 e o go_back() (Backspace/Insert/B). O plugin 0.3.10
-    -- manda o F6 via SendInput quando o menu abre (o F6 do VISE libera
-    -- o cursor no jogo) e de novo quando fecha (o cursor volta). Sem
-    -- AutoHotkey: o bind vive dentro do mod. O emit acontece no tick
-    -- seguinte à transição (um frame de atraso no máximo).
+    -- v5.10: avisa o plugin quando o menu abre/fecha (bind F4→Insert+F6
+    -- no lado do plugin, ms3d:menu) — detector de transição, um só lugar:
+    -- cobre o toggle do F4 e o go_back() da linha "Voltar". O plugin
+    -- 0.3.11 manda Insert+F6 via SendInput quando o menu abre (o Insert
+    -- liga o overlay do núcleo para os cliques chegarem ao ImGui; o F6
+    -- do VISE libera o cursor no jogo) e de novo quando fecha (overlay
+    -- desliga, cursor volta). Sem AutoHotkey: o bind vive dentro do mod.
+    -- O emit acontece no tick seguinte à transição (um frame de atraso
+    -- no máximo).
     -- IMPORTANTE (lição da v5.8): o emit passa uma TABELA, nunca uma
     -- string JSON. A v5.8 emitia '{"open":1}' em string e o host entrega
     -- ao plugin a serialização JSON do valor: string vira o literal
@@ -3756,4 +3738,4 @@ vise.on_unload(function(reason)
     log_now("descarregado (" .. tostring(reason) .. ")")
 end)
 
-log_now("MuseSound3D v5.9 carregado — Fase 3.10 (emit ms3d:menu em tabela; trava igual à v5.3) — aperte F4 no jogo")
+log_now("MuseSound3D v5.10 carregado — Fase 3.11 (mouse no menu via Insert+F6; teclado desligado, só F4; trava igual à v5.3) — aperte F4 no jogo")

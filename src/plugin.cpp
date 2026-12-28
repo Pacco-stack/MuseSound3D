@@ -111,7 +111,7 @@ BOOL CALLBACK find_spotify_window_cb(HWND hwnd, LPARAM lParam) {
 }
 
 constexpr const char* kPluginName = "MuseSound3DBox";
-constexpr const char* kVersion = "0.3.10";
+constexpr const char* kVersion = "0.3.11";
 constexpr const char* kAuthor = "Muse/Juan (GPL-3.0, see README-BUILD.md)";
 
 // Single active source (Spotify XOR MP3). Stored as int for std::atomic.
@@ -521,22 +521,57 @@ struct Plugin {
         return sent == 2;
     }
 
-    // --- v0.3.10: bind F4→F6 DENTRO do mod (sem AutoHotkey) ----------------
-    // O F6 do VISE libera o cursor no jogo quando o menu está aberto: o
-    // .luau v5.9 avisa por ms3d:menu {"open":1} ao abrir e {"open":0} ao
-    // fechar (detector de transição, só na mudança) — o emit passa uma
+    // --- v0.3.11: bind F4→Insert+F6 DENTRO do mod (sem AutoHotkey) --------
+    // O F6 do VISE libera o cursor no jogo quando o menu está aberto, e o
+    // Insert liga o overlay do núcleo para os cliques chegarem ao ImGui:
+    // o .luau v5.10 avisa por ms3d:menu {"open":1} ao abrir e {"open":0}
+    // ao fechar (detector de transição, só na mudança) — o emit passa uma
     // TABELA (v0.3.10; a v5.8 emitia string JSON e o host entregava o
     // literal escapado, que o decide_menu_f6 rejeitava sempre — log
     // v0.3.9, ~30x "sem campo open valido"). Nos dois casos o plugin
-    // manda o F6 — ao abrir, o cursor fica livre; ao fechar, o cursor
-    // volta para o jogo (se o F6 for toggle; se for só soltar, o envio é
-    // inofensivo). Mesmo mecanismo do AutoHotkey (SendInput), só que de
-    // dentro do plugin — nenhuma tecla nova é inventada: VK_F6 (0x75) é
-    // a tecla que o Juan já aperta no jogo. NÃO é trava de input: nada
-    // aqui bloqueia tecla do jogo (tópico 2 fora de escopo).
-    // O F6 não é tecla estendida (sem KEYEVENTF_EXTENDEDKEY, diferente
-    // da tecla de mídia acima) e não entra no debounce de tecla de mídia
-    // (last_key_ms_ é só do Spotify).
+    // manda Insert+F6 — ao abrir, o overlay liga e o cursor fica livre;
+    // ao fechar, o overlay desliga e o cursor volta para o jogo (se o F6
+    // for toggle; se for só soltar, o envio é inofensivo). Mesmo mecanismo
+    // do AutoHotkey (SendInput), só que de dentro do plugin.
+    // POR QUE O INSERT (prova no fonte do VISE, core/src/
+    // dx12_imgui_overlay.cpp): o WndProc do overlay só entrega as
+    // mensagens do mouse ao ImGui (ImGui_ImplWin32_WndProcHandler) quando
+    // o overlay está VISÍVEL (visible_); a janela do F4 é desenhada no
+    // on_hud todo frame, mas visible_ só muda com Insert/F2
+    // (toggle_visible) — o F4 não toca nele e o F6 só solta o cursor do
+    // runner. Sem visible_, o WM_LBUTTONDOWN nunca chega ao ImGui e
+    // vise.ui.button() nunca dispara — foi por isso que o teste da
+    // v0.3.10 soltou o cursor (F6 funcionou) mas nenhum clique abria
+    // nada (log vise-a6e13001.log). O Insert é a ÚNICA tecla que muda
+    // visible_ e não há API no SDK nem no vise.ui para isso. Sem janela
+    // de status extra: o overlay do núcleo é configurado com
+    // use_default_window=false (core_dll.cpp).
+    // SEGURANÇA DO INSERT: o reload_key do ViceHook no PC do Juan é
+    // Scroll Lock (ViceHook.ini: reload_key=145), NÃO Insert — o Insert
+    // sintético não recarrega plugins. O Insert é tecla RESERVADA do
+    // plugin agora: se o Juan apertar Insert físico com o menu aberto,
+    // o overlay desliga e o clique morre (aperte de novo para religar);
+    // F4 fecha + F4 abre ressincroniza. NÃO é trava de input: nada aqui
+    // bloqueia tecla do jogo (tópico 2 fora de escopo).
+    // O Insert É tecla estendida (KEYEVENTF_EXTENDEDKEY nos dois eventos,
+    // como a tecla de mídia acima); o F6 não é (sem o flag). Nenhum dos
+    // dois entra no debounce de tecla de mídia (last_key_ms_ é só do
+    // Spotify).
+    void send_insert(const char* why) {
+        INPUT in[2]{};
+        in[0].type = INPUT_KEYBOARD;
+        in[0].ki.wVk = VK_INSERT;
+        in[0].ki.dwFlags = KEYEVENTF_EXTENDEDKEY;
+        in[1].type = INPUT_KEYBOARD;
+        in[1].ki.wVk = VK_INSERT;
+        in[1].ki.dwFlags = KEYEVENTF_EXTENDEDKEY | KEYEVENTF_KEYUP;
+        const UINT sent = SendInput(2, in, sizeof(INPUT));
+        char buf[96];
+        std::snprintf(buf, sizeof buf,
+                      "spotifybox: Insert enviada (%u/2) (%s)", sent, why);
+        log_line(buf);
+    }
+
     void send_f6(const char* why) {
         INPUT in[2]{};
         in[0].type = INPUT_KEYBOARD;
@@ -551,18 +586,26 @@ struct Plugin {
         log_line(buf);
     }
 
-    // --- VISE event: ms3d:menu (v0.3.10) ------------------------------------
-    // Payload do .luau v5.9: {"open":1} menu abriu, {"open":0} menu
+    // A cada transição do menu: Insert (overlay visível/invisível) e
+    // depois F6 (cursor livre/devolvido). Ordem fixa, coberta pelo
+    // smoke test (menu_f6.h: kMenuKeys).
+    void send_menu_keys(const char* why) {
+        send_insert(why);
+        send_f6(why);
+    }
+
+    // --- VISE event: ms3d:menu (v0.3.11) ------------------------------------
+    // Payload do .luau v5.10: {"open":1} menu abriu, {"open":0} menu
     // fechou (emit em TABELA — a v5.8 emitia string e o host entregava o
     // literal escapado). A decisão (1/0/-1) é pura em menu_f6.h, coberta
-    // pelo smoke test — aqui só executa: 1 ou 0 manda o F6; -1 só
+    // pelo smoke test — aqui só executa: 1 ou 0 manda Insert+F6; -1 só
     // registra no log, com o payload (v0.3.10).
     void on_ms3d_menu(std::string_view payload) {
         const int open = ms3d::decide_menu_f6(payload);
         if (open == 1) {
-            send_f6("menu abriu");
+            send_menu_keys("menu abriu");
         } else if (open == 0) {
-            send_f6("menu fechou");
+            send_menu_keys("menu fechou");
         } else {
             // v0.3.10: registra o payload cru (truncado) junto com a
             // rejeição — na v0.3.9 o log só dizia "sem campo open valido"
@@ -1029,8 +1072,9 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info) {
         api.unregister_tick(g_plugin.tick_handle);
         return st;
     }
-    // v0.3.10: bind F4→F6 dentro do mod — o .luau v5.9 avisa quando o menu
-    // abre/fecha e o plugin manda o F6 (cursor livre sem AutoHotkey).
+    // v0.3.11: bind F4→Insert+F6 dentro do mod — o .luau v5.10 avisa
+    // quando o menu abre/fecha e o plugin manda Insert (overlay visível,
+    // cliques chegam ao ImGui) + F6 (cursor livre sem AutoHotkey).
     if (const auto st = api.subscribe_event("ms3d:menu", on_menu_event, nullptr,
                                             &g_plugin.menu_handle);
         st != VISE_OK) {
@@ -1052,8 +1096,8 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info) {
     g_plugin.audio_running.store(true);
     diag_write(g_plugin.dll_dir, "diag: audio thread started");
     g_plugin.log_line(
-        "MuseSound3DBox v0.3.10 inicializado (Spotify + MP3 na caixa; "
-        "use o .luau v5.9 — eventos ms3d:* — e desative o vi_radio.asi no teste)");
+        "MuseSound3DBox v0.3.11 inicializado (Spotify + MP3 na caixa; "
+        "use o .luau v5.10 — eventos ms3d:* — e desative o vi_radio.asi no teste)");
     diag_write(g_plugin.dll_dir, "diag: init OK");
     return VISE_OK;
     } catch (...) {
