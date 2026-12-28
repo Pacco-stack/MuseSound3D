@@ -1,6 +1,6 @@
--- MuseSound3D.luau — v5.4 (Fase 3.4: Tocar/Pausar funciona no primeiro
--- aperto e reflete o estado real do Spotify; trava de input com grupo 1,
--- SET_INPUT_EXCLUSIVE e diagnóstico que prova se o disable pega)
+-- MuseSound3D.luau — v5.5 (Fase 3.5: Pausar de volta (JSON do status
+-- corrigido); trava volta à forma da v5.3 (W/S livre); tecla de mídia na
+-- janela do Spotify (não vai mais para o YouTube))
 --
 -- MOD NOVO, SOMENTE SOM (sem suspensão a ar — ArLivre fora do escopo, por
 -- decisão do Juan, 2026-12-27). Baseado no GraveLivre.luau do Livre Auto
@@ -42,6 +42,22 @@
 -- D-pad/A-B da v5.3 não se confirmou — 121 controles e o jogo continua
 -- recebendo); o diagnóstico do próximo teste decide entre "disable não
 -- pega" e "ação não passa pelo PAD".
+--
+-- FASE 3.5 (esta versão): correções do teste em jogo da v5.4 — (1) o
+-- botão Pausar sumiu porque o plugin mandava ms3d:status com JSON
+-- INVÁLIDO (escape duplo) e o host descartava todos os status (48x no
+-- log); o payload agora é montado num header testado (status_payload.h)
+-- e o botão volta a refletir o estado real; (2) a trava VOLTA à forma da
+-- v5.3 (grupos {0,2}, só DISABLE_CONTROL_ACTION): o SET_INPUT_EXCLUSIVE
+-- da v5.4 travou o W/S ao dirigir — o exclusivo deixa passar UM controle
+-- por grupo (a última chamada vence) e o trainer do VISE nem usa ele,
+-- só DISABLE_CONTROL_ACTION; o vazamento original (setas/Enter/Backspace
+-- ainda agindo) NÃO foi resolvido aqui — a próxima tentativa é a trava no
+-- lado do plugin; (3) a tecla de mídia agora vai DIRETO na janela do
+-- Spotify (WM_APPCOMMAND) em vez da tecla global, que ia para o YouTube
+-- do navegador; o retry do tick só existe no cold-start (Spotify
+-- iniciando) — no caso quente, sem áudio após 5 s, desiste e AVISA no
+-- menu (ms3d:notice) em vez de martelar a tecla.
 --
 -- FASE 3.3: correções do teste em jogo da v5.2 — o LED
 -- acompanha a caixa de verdade (a v5.2 compensava com a velocidade da
@@ -135,15 +151,13 @@ local THEME = {
 -- conhecido: INPUT_SPRINT está DENTRO (o Enter físico é o botão A, que
 -- inclui correr) — com o menu aberto o Shift não corre, só anda; em
 -- compensação o Enter não dispara mais corrida nem freio de mão.
--- v5.4: a trava ganha o grupo 1 e SET_INPUT_EXCLUSIVE junto com o
--- disable (o exclusivo é o mecanismo RAGE para reservar um controle — se
--- ele persistir entre frames, resolve (a); se for frame-scoped como o
--- disable, é inofensivo). O GTA VI NÃO tem IS_CONTROL_ENABLED nem
--- IS_DISABLED_CONTROL_JUST_PRESSED (conferido em vise_natives.hpp) nem
--- DISABLE_ALL_CONTROL_ACTIONS_EXCEPT — o diagnóstico usa
--- IS_CONTROL_JUST_PRESSED, que lê o estado DESABILITADO.
+-- v5.5: trava de volta à forma da v5.3 — grupos {0,2}, só
+-- DISABLE_CONTROL_ACTION (ver comentário v5.5 acima). O GTA VI NÃO tem
+-- IS_CONTROL_ENABLED nem IS_DISABLED_CONTROL_JUST_PRESSED (conferido em
+-- vise_natives.hpp) nem DISABLE_ALL_CONTROL_ACTIONS_EXCEPT — o
+-- diagnóstico usa IS_CONTROL_JUST_PRESSED, que lê o estado DESABILITADO.
 -- ---------------------------------------------------------------------------
-local LOCK_GROUPS = { 0, 1, 2 }  -- v5.4: grupo 1 junto (o trainer usa {0,2})
+local LOCK_GROUPS = { 0, 2 }  -- v5.5: volta à v5.3 (o grupo 1 + SET_INPUT_EXCLUSIVE da v5.4 travou o W/S)
 local LOCK_CONTROLS = {
     -- Setas no contexto de frontend (menu do jogo) — é aqui que a seta para
     -- cima abria o celular com o menu aberto.
@@ -1497,6 +1511,11 @@ vise.events.on("ms3d:status",function(data)
  local snd=type(data)=="table" and data.sounding or tonumber((tostring(data):match('"sounding"%s*:%s*(%d+)') or ""))
  if snd ~= nil then S.box_sounding = (snd == 1) end
  if text and text ~= S.track_text then S.track_text = text; say("MS3D | "..text) end
+end)
+-- v5.5: aviso do plugin (ms3d:notice) — ver comentário acima.
+vise.events.on("ms3d:notice",function(data)
+ local text=type(data)=="table" and data.text or tostring(data):match('"text"%s*:%s*"([^"]+)"')
+ if text then say("MS3D | "..text) end
 end)
 local function currentRide()
  local ped=call("PLAYER::PLAYER_PED_ID","->h")
@@ -3318,13 +3337,13 @@ local function lock_game_input()
     for _, group in ipairs(LOCK_GROUPS) do
         for _, hash in ipairs(LOCK_HASHES) do
             pcall(call, "PAD::DISABLE_CONTROL_ACTION", "i32,u32,b->", group, hash, true)
-            -- v5.4: SET_INPUT_EXCLUSIVE junto (mesmo grupo/hash) — ver
-            -- comentário v5.4 acima de LOCK_GROUPS.
-            pcall(call, "PAD::SET_INPUT_EXCLUSIVE", "i32,u32->", group, hash)
         end
     end
     S.lock_active = true
 end
+-- v5.5: SEM SET_INPUT_EXCLUSIVE aqui (a v5.4 tinha — travou o W/S; ver
+-- o comentário v5.5 acima de LOCK_GROUPS). Só DISABLE_CONTROL_ACTION,
+-- como na v5.3 e como o trainer do VISE faz.
 
 -- v5.4 — DIAGNÓSTICO da trava (lê o estado DESABILITADO): roda todo tick
 -- (menu aberto OU fechado), mas só LOGA quando uma sonda dispara com o
@@ -3767,4 +3786,4 @@ vise.on_unload(function(reason)
     log_now("descarregado (" .. tostring(reason) .. ")")
 end)
 
-log_now("MuseSound3D v5.4 carregado — Fase 3.4 (Tocar/Pausar no primeiro aperto e com o estado real; trava com grupo 1 + SET_INPUT_EXCLUSIVE + diagnóstico) — aperte F4 no jogo")
+log_now("MuseSound3D v5.5 carregado — Fase 3.5 (Pausar de volta; trava v5.3 com W/S livre; tecla de mídia na janela do Spotify) — aperte F4 no jogo")
