@@ -6,6 +6,10 @@
 #include <algorithm>
 #include <cstring>
 
+#ifdef _WIN32
+#include <windows.h>  // WideCharToMultiByte/CP_UTF8 (to_utf8) — sem ele, MSVC C2065/C3861
+#endif
+
 #include "../log.h"
 
 namespace glsb {
