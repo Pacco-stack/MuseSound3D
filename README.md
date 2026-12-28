@@ -1,0 +1,82 @@
+# MuseSound3D — som espacial na caixa de som
+
+> **Status: código-fonte v0.2.3, NÃO testado em jogo.** O GitHub Actions
+> aqui só compila o `.asi` e roda o teste offline do SDK da VISE.
+> Antes de usar no jogo, leia `BUILD-STATUS.md` e `README-BUILD.md`.
+
+## O que é
+
+O **MuseSound3D** é um mod de som do zero: caixas de som no veículo
+(menu em lista no canto superior esquerdo, tecla **F4**) e o som do
+**Spotify tocando na caixa**. Este plugin é o componente que toca o
+Spotify na caixa: ele captura o áudio do Spotify desktop (igual ao
+`vi_radio` faz), aplica o som espacial com os dados que o próprio
+`MuseSound3D.luau` calcula (distância até a caixa, abertura da
+caçamba/porta-malas, pan) e toca pelo `waveOut` do Windows. Não toca no
+áudio do jogo, não clona estação de rádio e não faz hook no wave
+player — por isso é mais resistente a updates do jogo.
+
+- Fonte **Spotify** no menu do MuseSound3D (junto com Pasta/MP3 e Rádio).
+- O `.luau` v4 marca os quadros do Spotify com `cmd 9` no evento
+  `glmusic:car`, para o plugin não tocar por cima dos MP3s da pasta.
+- O plugin emite `glmusic:beat` para a caixa pulsar junto com o grave.
+
+## Arquivos
+
+| Arquivo | O quê |
+|---|---|
+| `src/` | Código C++20 do plugin VISE (captura WASAPI, DSP espacial, `waveOut`, beat) |
+| `CMakeLists.txt` | Build Windows x64 (VS2022 + VISE SDK) |
+| `MuseSound3DBox.ini` | Config de exemplo (alcance 35 m, cortes, volumes) |
+| `MuseSound3D.luau` | Script do mod (menu F4, caixas, fontes Spotify/Pasta/Rádio) |
+| `.github/workflows/build-windows.yml` | Build automático no GitHub Actions |
+| `README-BUILD.md` | Como compilar no Windows e testar offline |
+| `BUILD-STATUS.md` | O que está pronto, o que falta, riscos |
+| `GITHUB-SETUP.md` | Passo a passo para subir no GitHub e baixar o `.asi` |
+
+## Build (automático)
+
+A cada push na `main` (ou manualmente em **Actions > Build MuseSound3DBox >
+Run workflow**), o GitHub Actions:
+
+1. Baixa o SDK da VISE **v1.1.0** (URL fixada, SHA-256 conferido).
+2. Compila em Release x64.
+3. Confere os exports com `dumpbin` (só `vise_plugin_init` /
+   `vise_plugin_shutdown`).
+4. Roda o teste offline `vise-sdk-host.exe` (sem jogo).
+5. Publica o artefato **MuseSound3DBox-v0.2.3-windows-x64**
+   (`.asi` + `.ini` + `.luau` v4).
+
+## Teste no jogo (resumo — detalhes em `README-BUILD.md` §5 e `PLAN.md` §4)
+
+Jogo **fechado**: copiar o `.asi` + `.ini` para `plugins\` e o
+`MuseSound3D.luau` v4 para `scripts\`. Spotify desktop tocando,
+caixa na caçamba, fonte Spotify no menu (F4). Testar dentro do
+carro, fora a 2–3 m da caçamba, e afastando até 35 m. Mandar de volta
+`plugins\MuseSound3DBox.log` e `vise.log`.
+
+## Avisos
+
+- O `.asi` gerado **não é assinado** — o Windows Defender / SmartScreen
+  pode sinalizar o download. Só instale se você confiou no código-fonte
+  deste repositório.
+- O Spotify precisa ser o **app desktop** aberto e tocando (não o web
+  player). O plugin abaixa o Spotify no mixer para 0.0001 enquanto
+  captura e restaura o volume ao parar — se o jogo crashar, o volume é
+  restaurado no próximo start.
+- Latência estimada de 100–300 ms (captura + ring + `waveOut`).
+
+## Licença e créditos
+
+**GPL-3.0-or-later** (ver `LICENSE`). Trabalho derivado — manter os
+créditos:
+
+- `vi_radio` (c4k3ss, MIT) — lógica de captura portada de `asi/src/beat.rs`.
+- GTA-6-Custom-Radio-Station (kunaiss, GPL-3.0) — `spotify_capture.cpp`,
+  `spotify_parked_output.hpp`, `spatial_dsp.hpp`.
+- TheBigRadVIo-Mod (SixEyedVixen, GPL-3.0) — `SpatialMix.h`,
+  `SpatialProcessor.h`.
+- VISE SDK (letilav0) — esqueleto do plugin / barramento de eventos.
+- GraveLivre / Livre Auto (JuninOverdrive) — **não modificado**; este
+  plugin só interoperá com os nomes públicos de evento
+  (`glmusic:car` / `glmusic:beat` / `glmusic:status`).
