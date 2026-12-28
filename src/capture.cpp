@@ -115,6 +115,10 @@ uint32_t SpotifyCapture::find_spotify_root_pid() {
     return 0;
 }
 
+bool SpotifyCapture::spotify_running() {
+    return find_spotify_root_pid() != 0;
+}
+
 bool SpotifyCapture::start(const Config& config, const std::wstring& dll_dir,
                            CaptureSink sink, Logger* log) {
     if (running_.load()) return true;

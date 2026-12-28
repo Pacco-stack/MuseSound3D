@@ -55,6 +55,9 @@ public:
     bool ensure_spotify_running();
 
     bool running() const { return running_.load(std::memory_order_acquire); }
+    // v0.3.2: o processo do Spotify existe? (para o play não mandar a
+    // tecla para outra sessão de mídia quando o Spotify nem está rodando).
+    bool spotify_running();
     bool has_audio() const { return heard_audio_.load(std::memory_order_acquire); }
     // Seconds since the last non-silent packet (for the "Spotify paused?" log).
     double seconds_since_audio() const;
