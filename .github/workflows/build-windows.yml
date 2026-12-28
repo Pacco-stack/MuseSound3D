@@ -7,7 +7,7 @@
 #   3. Confere os exports da .asi com dumpbin (só vise_plugin_init /
 #      vise_plugin_shutdown podem estar exportados)
 #   4. Roda o teste offline com vise-sdk-host.exe (sem abrir o jogo)
-#   5. Publica o .asi + .ini + .luau v4 como artefato para download
+#   5. Publica o .asi + .ini + .luau v5.1 como artefato para download
 #
 # Nada aqui precisa do jogo, do Spotify ou do PC do Juan.
 # O artefato gerado NÃO foi testado em jogo — ver BUILD-STATUS.md.
@@ -150,7 +150,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: MuseSound3DBox-v0.2.3-offline-logs
+          name: MuseSound3DBox-v0.3.1-offline-logs
           if-no-files-found: warn
           path: |
             build/Release/MuseSound3DBox.log
@@ -158,10 +158,10 @@ jobs:
             offline-host-output.txt
             control-host-output.txt
 
-      - name: Upload test package (.asi + .ini + .luau v4)
+      - name: Upload test package (.asi + .ini + .luau v5.1)
         uses: actions/upload-artifact@v4
         with:
-          name: MuseSound3DBox-v0.2.3-windows-x64
+          name: MuseSound3DBox-v0.3.1-windows-x64
           if-no-files-found: error
           path: |
             build/Release/MuseSound3DBox.asi
