@@ -1,8 +1,16 @@
--- MuseSound3D.luau — v5.13 (Fase 3.14: cursor PARA de bugar ao apertar
--- F4 várias vezes — as teclas Insert+F6 agora vão com hold de 40 ms e
--- intervalo de 20 ms; o Insert foi MANTIDO — provado necessário, ver
--- a nota da Fase 3.14 abaixo; trava igual à v5.3)
+-- MuseSound3D.luau — v5.14 (Fase 3.15: o cursor agora acompanha o
+-- painel — as teclas vão F6 PRIMEIRO e depois Insert (era Insert→F6
+-- até a v5.13); o hold de 40 ms por tecla continua; o Insert foi
+-- MANTIDO — provado necessário, ver a nota da Fase 3.14 abaixo;
+-- trava igual à v5.3)
 --
+-- FASE 3.15 (só comentários e strings de versão — NENHUMA mudança de
+-- lógica, para o rebase do painel continuar mecânico): o teste da
+-- v5.13 mostrou que o cursor chegava ~60 ms depois do painel (o F6
+-- vinha depois do Insert) e o Juan sentiu o delay. O plugin 0.3.15
+-- manda F6 primeiro — o cursor solta/trava no instante do F4. A
+-- troca é segura (prova em src/menu_f6.h, bloco FASE 3.15): o F6 não
+-- depende do overlay estar visível e o Insert não depende do cursor.
 -- MOD NOVO, SOMENTE SOM (sem suspensão a ar — ArLivre fora do escopo, por
 -- decisão do Juan, 2026-12-27). Baseado no GraveLivre.luau do Livre Auto
 -- 1.0, de JuninOverdrive — a lógica de caixas, alto-falantes, LEDs, portas,
@@ -222,8 +230,10 @@
 -- amostragem (GetAsyncKeyState bit 15) — um toggle se perde, o outro
 -- não, e os dois ficam dessincronizados por um. FIX (plugin 0.3.14):
 -- cada tecla agora vai com HOLD de 40 ms (down, espera, up) e intervalo
--- de 20 ms entre Insert e F6 — 40 ms garante 2+ amostras até a 60 Hz e
--- está longe dos ~500 ms do auto-repeat; a ordem continua Insert→F6.
+-- de 20 ms entre as teclas — 40 ms garante 2+ amostras até a 60 Hz e
+-- está longe dos ~500 ms do auto-repeat; a ordem era Insert→F6 na
+-- v5.13 e virou F6→Insert na v5.14 (o cursor chegava ~60 ms depois do
+-- painel; ver o bloco FASE 3.15 em src/menu_f6.h).
 -- INSERT MANTIDO (pedido do Juan, 2026-12-28 20:36, "tira o insert tmb
 -- acredito q n seja ultil" — AVALIADO, NÃO APLICADO): sem o Insert o
 -- menu NÃO é clicável — provado no fonte (o WndProc só alimenta o mouse
@@ -515,7 +525,7 @@ local S = {
     confirmLeft = 0,        -- janela de confirmação de exclusão (s)
     detectTimer = 0,        -- (v5.3: sem uso — a detecção automática saiu)
     ver = "?",              -- versão do VISE (preenchida na carga)
-    last_action = "MuseSound3D v5.13 — Fase 3.14. Clique numa opção.",
+    last_action = "MuseSound3D v5.14 — Fase 3.15. Clique numa opção.",
     ui_available = false,
     hud_seen = false,
     hud_window_failed = false,  -- janela no on_hud deu erro (testar no PC)
@@ -3742,7 +3752,7 @@ vise.on_tick(function(dt)
     S.tick_n = (S.tick_n or 0) + 1
     if not S.tick_logged then
         S.tick_logged = true
-        log_now("tick rodando (MuseSound3D v5.13 — Fase 3.14)")
+        log_now("tick rodando (MuseSound3D v5.14 — Fase 3.15)")
         if S.hud_seen then
             log_now("on_hud rodando (overlay vivo)")
         end
@@ -3872,4 +3882,4 @@ vise.on_unload(function(reason)
     log_now("descarregado (" .. tostring(reason) .. ")")
 end)
 
-log_now("MuseSound3D v5.13 carregado — Fase 3.14 (painel estatico + rolagem nativa + debounce do F4 + filtro de setas + teclas Insert+F6 com hold; teclado desligado, só F4; trava igual à v5.3) — aperte F4 no jogo")
+log_now("MuseSound3D v5.14 carregado — Fase 3.15 (painel estatico + rolagem nativa + debounce do F4 + filtro de setas + teclas F6+Insert com hold, F6 primeiro; teclado desligado, só F4; trava igual à v5.3) — aperte F4 no jogo")

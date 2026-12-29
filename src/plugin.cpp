@@ -112,7 +112,7 @@ BOOL CALLBACK find_spotify_window_cb(HWND hwnd, LPARAM lParam) {
 }
 
 constexpr const char* kPluginName = "MuseSound3DBox";
-constexpr const char* kVersion = "0.3.14";
+constexpr const char* kVersion = "0.3.15";
 constexpr const char* kAuthor = "Muse/Juan (GPL-3.0, see README-BUILD.md)";
 
 // Single active source (Spotify XOR MP3). Stored as int for std::atomic.
@@ -569,8 +569,8 @@ struct Plugin {
     // dois entra no debounce de tecla de mídia (last_key_ms_ é só do
     // Spotify).
     // v0.3.14 — HOLD nas teclas (menu_f6.h: menu_key_plan()): cada
-    // tecla vai com down, espera de 40 ms e up, com 20 ms entre Insert
-    // e F6. Até a v0.3.13 as duas iam com hold ZERO (down+up no mesmo
+    // tecla vai com down, espera de 40 ms e up, com 20 ms entre as
+    // teclas. Até a v0.3.13 as duas iam com hold ZERO (down+up no mesmo
     // SendInput): um pulso de 0 ms é invisível para qualquer consumidor
     // que leia o estado da tecla por amostragem (GetAsyncKeyState bit
     // 15) — o toggle do F6 no runner (vodka.exe, fonte fechada) podia
@@ -580,6 +580,16 @@ struct Plugin {
     // fechado às 5,72 s COM o cursor, e às 3,43 s SEM). O Sleep de
     // ~100 ms por transição roda na thread de eventos do host — é
     // imperceptível (ação do usuário, debounce do F4 de ~300 ms).
+    // v0.3.15 — F6 PRIMEIRO (menu_f6.h: menu_key_plan()): a ordem
+    // TROCOU (era Insert→F6). O teste da v0.3.14 mostrou que o cursor
+    // chegava ~60 ms depois do painel (Insert 40 ms de hold + 20 ms de
+    // intervalo antes do F6) — o Juan sentiu o delay. Agora o F6 vai
+    // primeiro e o cursor solta/trava no instante do F4. A troca é
+    // segura (prova no bloco FASE 3.15 de menu_f6.h): o F6 não depende
+    // do overlay estar visível (v0.3.10) e o Insert não depende do
+    // cursor (toggle por mensagem no WndProc); a janela de ~60 ms só
+    // muda do fechamento para a abertura e nenhum clique pode cair
+    // numa ação errada do menu. Holds e total (~100 ms) idênticos.
     // Executa UM evento do plano: espera wait_before_ms e envia o
     // evento (down ou up) com UM SendInput.
     void send_menu_key_event(const ms3d::MenuKeyEvent& ev) {
@@ -596,10 +606,11 @@ struct Plugin {
     }
 
     void send_insert(const char* why) {
-        // Executa os 2 primeiros eventos do plano (Insert down, hold
-        // 40 ms, Insert up) e registra como antes ("(2/2)").
+        // Executa os 2 ÚLTIMOS eventos do plano (intervalo 20 ms,
+        // Insert down, hold 40 ms, Insert up) e registra como antes
+        // ("(2/2)"). v0.3.15: o Insert vai DEPOIS do F6.
         const auto plan = ms3d::menu_key_plan();
-        for (int i = 0; i < 2; ++i) send_menu_key_event(plan[i]);
+        for (int i = 2; i < 4; ++i) send_menu_key_event(plan[i]);
         char buf[96];
         std::snprintf(buf, sizeof buf,
                       "spotifybox: Insert enviada (2/2) (%s)", why);
@@ -607,23 +618,26 @@ struct Plugin {
     }
 
     void send_f6(const char* why) {
-        // Executa os 2 últimos eventos do plano (intervalo 20 ms, F6
-        // down, hold 40 ms, F6 up) e registra como antes ("(2/2)").
+        // Executa os 2 PRIMEIROS eventos do plano (F6 down, hold
+        // 40 ms, F6 up) e registra como antes ("(2/2)"). v0.3.15: o F6
+        // vai PRIMEIRO — o cursor solta/trava no instante do F4.
         const auto plan = ms3d::menu_key_plan();
-        for (int i = 2; i < 4; ++i) send_menu_key_event(plan[i]);
+        for (int i = 0; i < 2; ++i) send_menu_key_event(plan[i]);
         char buf[96];
         std::snprintf(buf, sizeof buf,
                       "spotifybox: F6 enviada (2/2) (%s)", why);
         log_line(buf);
     }
 
-    // A cada transição do menu: Insert (overlay visível/invisível) e
-    // depois F6 (cursor livre/devolvido). Ordem fixa e temporização
+    // A cada transição do menu: F6 (cursor livre/devolvido) e depois
+    // Insert (overlay visível/invisível). Ordem fixa e temporização
     // (hold 40 ms, intervalo 20 ms) no plano de menu_f6.h, coberto
-    // pelo smoke test (menu_key_plan).
+    // pelo smoke test (menu_key_plan). v0.3.15: F6 PRIMEIRO — era
+    // Insert→F6 até a v0.3.14 (o cursor chegava ~60 ms depois do
+    // painel; ver o bloco FASE 3.15 em menu_f6.h).
     void send_menu_keys(const char* why) {
-        send_insert(why);
         send_f6(why);
+        send_insert(why);
     }
 
     // --- VISE event: ms3d:menu (v0.3.11) ------------------------------------
@@ -1171,8 +1185,8 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info) {
     g_plugin.audio_running.store(true);
     diag_write(g_plugin.dll_dir, "diag: audio thread started");
     g_plugin.log_line(
-        "MuseSound3DBox v0.3.14 inicializado (Spotify + MP3 na caixa; "
-        "use o .luau v5.13 — eventos ms3d:* — e desative o vi_radio.asi no teste)");
+        "MuseSound3DBox v0.3.15 inicializado (Spotify + MP3 na caixa; "
+        "use o .luau v5.14 — eventos ms3d:* — e desative o vi_radio.asi no teste)");
     diag_write(g_plugin.dll_dir, "diag: init OK");
     return VISE_OK;
     } catch (...) {

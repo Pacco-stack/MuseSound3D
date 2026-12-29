@@ -26,11 +26,14 @@
 
 namespace ms3d {
 
-// Teclas enviadas a cada transição do menu, NESTA ORDEM: Insert primeiro
-// (overlay visível — os cliques passam a chegar) e F6 depois (cursor
-// livre). Vale para abrir (open=1) e fechar (open=0). Valores VK em
-// decimal, sem windows.h: VK_INSERT = 0x2D = 45, VK_F6 = 0x75 = 117.
-inline constexpr std::array<int, 2> kMenuKeys = {45, 117};
+// Teclas enviadas a cada transição do menu, NESTA ORDEM: F6 primeiro
+// (cursor livre/devolvido no instante do F4 — v0.3.15, ver o bloco
+// FASE 3.15 abaixo) e Insert depois (overlay visível/invisível — os
+// cliques passam a chegar). Vale para abrir (open=1) e fechar (open=0).
+// Valores VK em decimal, sem windows.h: VK_INSERT = 0x2D = 45,
+// VK_F6 = 0x75 = 117. A ordem TROCOU na v0.3.15 (era Insert→F6 até a
+// v0.3.14); as teclas são as mesmas.
+inline constexpr std::array<int, 2> kMenuKeys = {117, 45};
 
 // Decisão do ms3d:menu. Retorna:
 //   1  — menu abriu  (mandar Insert+F6: overlay visível, cursor livre)
@@ -99,10 +102,12 @@ inline int decide_menu_f6(std::string_view payload) {
 // ~16,7 ms — 40 ms garante 2+ amostras com a tecla pressionada, em
 // qualquer fase; 20 ms de intervalo separa os dois toggles para o
 // runner não fundi-los; 40 ms está longe dos ~500 ms do auto-repeat
-// do Windows, então nenhum repeat é gerado. A ordem continua
-// Insert→F6 e as teclas continuam as mesmas (kMenuKeys).
-// O plano abaixo é puro e testável (smoke/test_0314.cpp): a execução
-// (SendInput + Sleep) vive em plugin.cpp e segue o plano à risca.
+// do Windows, então nenhum repeat é gerado. Na v0.3.14 a ordem era
+// Insert→F6 (a v0.3.15 INVERTEU — ver o bloco FASE 3.15 abaixo); as
+// teclas continuam as mesmas (kMenuKeys).
+// O plano abaixo é puro e testável (smoke/test_0314.cpp, test_0315.cpp):
+// a execução (SendInput + Sleep) vive em plugin.cpp e segue o plano
+// à risca.
 //
 // INSERT MANTIDO (pedido do Juan, 2026-12-28 20:36, "tira o insert tmb
 // acredito q n seja ultil" — AVALIADO, NÃO APLICADO): tirar o Insert
@@ -113,6 +118,82 @@ inline int decide_menu_f6(std::string_view payload) {
 // vise_core_set_menu_open só seta um flag). O conserto limpo no host
 // (docs/vise-host-patch-overlay-visible.md) exporia a visibilidade
 // ABSOLUTA ao plugin luau — aí sim o Insert poderia sair.
+//
+// --- v0.3.15: F6 PRIMEIRO (o cursor não acompanhava o painel).
+//
+// O QUE O TESTE DA v0.3.14 MOSTROU (Juan, 2026-12-28 ~21:00, log
+// vise-c3229a83.log + vídeo 18,7 s): a versão estava instalada
+// (plugin 0.3.14 + .luau v5.13, 34 abrir / 34 fechar, Insert 68 /
+// F6 67 — o último F6 falta só porque o log termina no meio da
+// última transição — 51 "F4 ignorado (debounce)", nav= AGORA APARECE
+// no log, 0 erros) e o cursor preso (menu fechado + cursor visível)
+// NÃO apareceu nos 10 frames checados — mas o Juan reportou: "o
+// cursor ainda esta igual, parece que esta com delay para ativar o
+// f6 e fica bugando não acompanha a velocidade da abertura do
+// painel". O DELAY É REAL, não é impressão dele, e é consequência
+// do conserto da 0.3.14: com a ordem Insert→F6, o painel desenha no
+// instante do F4 (o .luau desenha no on_hud TODO frame, ~16 ms),
+// mas o cursor só solta quando o F6 desce — ~60 ms depois (Insert
+// 40 ms de hold + 20 ms de intervalo). Na abertura o cursor chega
+// ~60 ms depois do painel; no fechamento o cursor só trava ~60 ms
+// depois do painel sumir. É esse atraso que ele sente.
+//
+// TROCA (só esta): F6 down, hold 40 ms, F6 up, intervalo 20 ms,
+// Insert down, hold 40 ms, Insert up — mesmos holds, mesmo total
+// (~100 ms por transição). O cursor agora solta/trava no INSTANTE
+// do F4 (t≈0) e acompanha o painel nos dois sentidos.
+//
+// PROVA DE SEGURANÇA DA TROCA (verificada no fonte do VISE,
+// ~/workspace/spotify-box-research/vise/, e no teste da v0.3.10):
+//   (1) O efeito do F6 NÃO depende do overlay estar visível —
+//   provado em jogo na v0.3.10 (só F6): o cursor soltou com
+//   visible_ em falso; e NÃO HÁ nenhum tratamento de VK_F6 em
+//   core/, plugins/ ou compat/ da árvore (só constantes de bytes e
+//   o mapa evdev do Linux) — o F6 vive no runner fechado e age
+//   sozinho, antes ou depois do Insert.
+//   (2) O toggle do Insert NÃO depende do estado do cursor —
+//   provado no fonte: core/src/dx12_imgui_overlay.cpp, o WndProc
+//   chama toggle_visible() em todo WM_KEYDOWN não-repetido de
+//   Insert (primário) ou F2 (secundário), ANTES de qualquer
+//   tratamento do ImGui e sem ler nenhum estado do cursor. Um
+//   keydown = um toggle, em qualquer ordem.
+//   (3) A janela de acoplamento é de ~60 ms, nos dois sentidos, e
+//   NÃO cria um tipo novo de falha — só move a janela que já
+//   existia: na ABERTURA (ordem nova), de t=0 a t=60 ms o cursor
+//   está livre e o painel JÁ está desenhado (o .luau desenha no
+//   on_hud, e draw_overlay_ui() chama o hud_render_fn ANTES do
+//   `if (!visible_) return;` — core/src/dx12_imgui_overlay.cpp
+//   :4292-4335), mas visible_ ainda é falso, então o WndProc NÃO
+//   entrega o mouse ao ImGui (o gate é `visible_ &&
+//   renderer_ready_`, :5818) e o clique vai para o JOGO (fallthrough
+//   para o WndProc original, :5843-5847). No FECHAMENTO (ordem
+//   nova), de t=0 a t=60 ms visible_ ainda é verdadeiro, mas nada
+//   está desenhado e o io.WantCaptureMouse é falso — o clique
+//   também vai para o jogo. Com a ordem ANTIGA a mesma janela de
+//   ~60 ms existia no FECHAMENTO (painel sumido, cursor ainda
+//   livre, cliques para o jogo) — a troca só move a janela do
+//   fechamento para a abertura. Nenhum clique pode cair numa ação
+//   errada do menu, porque o ImGui nunca vê o clique nessa janela.
+//   (4) CORREÇÃO HONESTA sobre o que protege a janela: o cooldown
+//   de clique de 6 ticks (~200 ms, click_ok()/nav_lock_until no
+//   .luau) NÃO cobre a abertura do menu — ele só é armado por
+//   push_page/go_back (troca de página), não pelo F4. A proteção
+//   real é o tempo humano: um clique deliberado e mirado leva
+//   150 ms ou mais depois de um aperto de tecla; a janela tem
+//   60 ms e o usuário acabou de apertar o F4. Um clique só cairia
+//   nela se já estivesse em curso quando o F4 foi apertado — e a
+//   consequência seria UM clique no jogo, a mesma exposição que a
+//   ordem antiga já tinha no fechamento. Por isso a troca é segura
+//   SEM nenhuma mudança no .luau (só versão e comentários na
+//   v5.14, para o rebase do painel continuar mecânico).
+//   (5) O cursor que o Juan vê continua sendo o ponteiro DO
+//   WINDOWS liberado pelo F6, não o do ImGui: set_cursor_visible()
+//   NÃO TEM nenhum chamador em core/ ou plugins/ (grep vazio), então
+//   cursor_visible_ nunca é setado e io.MouseDrawCursor
+//   (visible_ && cursor_visible_, :5098) é sempre falso com
+//   use_default_window=false. O patch do host só torna o OVERLAY
+//   absoluto — por isso a troca de ordem é o próximo passo certo,
+//   não outro ajuste de temporização nem o patch.
 inline constexpr int kMenuKeyHoldMs = 40;  // down→up de CADA tecla
 inline constexpr int kMenuKeyGapMs = 20;   // entre Insert e F6
 
@@ -125,16 +206,19 @@ struct MenuKeyEvent {
 };
 
 // O plano de envio de UMA transição do menu (abrir ou fechar — o
-// mesmo nos dois sentidos): Insert down, hold 40 ms, Insert up,
-// intervalo 20 ms, F6 down, hold 40 ms, F6 up. Total ~100 ms por
+// mesmo nos dois sentidos): F6 down, hold 40 ms, F6 up, intervalo
+// 20 ms, Insert down, hold 40 ms, Insert up. Total ~100 ms por
 // transição (o debounce do F4 é ~300 ms, então não há pressa).
+// v0.3.15: a ordem é F6→Insert (era Insert→F6 até a v0.3.14) — o
+// cursor solta/trava no instante do F4 e acompanha o painel; ver o
+// bloco FASE 3.15 acima para a prova de segurança.
 inline constexpr std::array<MenuKeyEvent, 4> menu_key_plan() noexcept
 {
     return std::array<MenuKeyEvent, 4>{{
-        {45, true, 0},                  // Insert down
-        {45, false, kMenuKeyHoldMs},    // Insert up (hold 40 ms)
-        {117, true, kMenuKeyGapMs},     // F6 down (intervalo 20 ms)
-        {117, false, kMenuKeyHoldMs},   // F6 up (hold 40 ms)
+        {117, true, 0},                  // F6 down
+        {117, false, kMenuKeyHoldMs},    // F6 up (hold 40 ms)
+        {45, true, kMenuKeyGapMs},       // Insert down (intervalo 20 ms)
+        {45, false, kMenuKeyHoldMs},     // Insert up (hold 40 ms)
     }};
 }
 
